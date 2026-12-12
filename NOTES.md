@@ -2,19 +2,32 @@
 
 Things this build could not verify, and what was done instead.
 
-## No Excel on this machine
+## Excel on the web (verified 2026-12-12)
 
-The applier, the event handlers, and the three demos run against `test/fake-excel.ts`. That fake records ranges, values, formulas, formats, merges, tables, charts, data validation, and selection and change events, and it implements `Excel.run`, `context.sync`, and `load`.
+The add-in was sideloaded into Excel on the web (ExcelApi up to 1.17 reported) from the Vite dev server over HTTPS, and the three demos were played and edited by hand-driven clicks and typing.
 
-Not observed in a real workbook:
+Verified in a real workbook:
 
-- chart position and series rendering
-- Excel Table style and the totals row Excel itself draws
-- the data-validation dropdown UI
-- `showGridlines = false` on ExcelApi 1.8
-- `worksheet.onChanged` fired by a person typing, rather than by the fake
-- Excel calculating the formulas the transpiler writes (the fake stores the formula string; the number comes from lang-core)
-- sideloading `manifest.xml` in Excel on the web
+- All three demos stream onto the sheet and the pane says done with its buttons enabled. SaaS 3.1 s, Sales 2.0 s, Budget 2.7 s (each was 40 s or more before frames were batched; SaaS never finished).
+- Each frame is one `Excel.run` with one `sync`, about 80–200 ms on the web. The reset at the start of a demo takes 0.4–3 s.
+- `showGridlines = false` (read back as `false`, no gridlines on screen).
+- Excel Tables with `TableStyleMedium2`, `$` and `%` column formats, and a totals row: `SUBTOTAL(109, …)` for amounts and `SUBTOTAL(101, …)` for rates. Excel's own default summed the last column (Churn), so every totals cell is written explicitly.
+- Line, column, and doughnut charts bound to the hidden `_openui_data` sheet, with `$` axes from the source number format.
+- The data-validation dropdown: picking "West" from the list redraws both charts and the table. Typing "Last 90 days" into the SaaS period cell refetches the metrics.
+- Typing into an Input cell fires `worksheet.onChanged`. The store updates, the formulas Excel already recalculated stay, and the metric's number format follows the new value.
+- Excel calculating the transpiled formulas: `=(I4/E4)` for runway, `=(A4*6500)` for payroll, and chart sources such as `=(Sheet1!I4-(Sheet1!E4*5))`. Changing E4 from the API alone gave runway 6 without the add-in drawing.
+- A Button cell: selecting "Reset inputs" runs `@Reset`, redraws, and moves the selection to M1.
+- Switching demos deletes the earlier `OpenUI_*` tables and charts and clears the recorded region. No leftovers.
+- The add-in's own writes fire `onChanged` with `triggerSource = "ThisLocalAddin"`. They are ignored.
+
+Not verified in a real workbook:
+
+- A frame that Excel refuses. The path (error in the pane, clean redraw on the next frame) is covered by a test with a host that rejects, but no real refusal was seen after the fixes.
+- Excel on Windows or Mac, and the `manifest.xml` sideload from a hosted origin (the test used the localhost dev server).
+- Live model streaming with an API key.
+- Bar, area, and pie charts (column, line, and doughnut were drawn).
+
+The fake workbook in `test/fake-excel.ts` was updated with what Excel did: the default totals row, `getItem` failing at `sync` for a missing sheet or chart, `onChanged` for the add-in's own writes, `setData` on an existing chart.
 
 ## HTTPS and certificates
 

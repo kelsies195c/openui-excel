@@ -67,7 +67,7 @@ flowchart LR
 1. The task pane feeds chunks to a streaming parser, either from a demo file or from an OpenAI-compatible `chat/completions` stream.
 2. lang-core evaluates the tree against a small store. `Query` and `Mutation` call an in-memory tool provider. `read_range(address)` reads the workbook.
 3. The renderer turns the tree into a list of operations: cells, merges, borders, tables, charts, validations, buttons, and bindings. A diff against the previous list is the only thing applied.
-4. `src/office/apply.ts` writes that diff in one `Excel.run`. Charts read a range on a hidden sheet named `_openui_data`.
+4. `src/office/apply.ts` writes that diff in one `Excel.run` with one `sync`. Frames are throttled to 250 ms while the program streams. Charts read a range on a hidden sheet named `_openui_data`, which also records the drawn region so the next program can clear it.
 5. Selecting a button cell runs its action, then the selection moves to `M1` so the same cell can be clicked again. Editing an input or a dropdown writes the value back into the store and the dependents are drawn again.
 6. Where a Metric or a chart series is a pure function of those bound cells, the cell also gets an Excel formula (`+ - * /`, comparisons, `IF`, `SUM`, `AVERAGE`, `MIN`, `MAX`, `ROUND`, `ABS`, `ROUNDDOWN`, `ROUNDUP`).
 
@@ -88,7 +88,7 @@ If the model returns a program with parser errors, the pane sends `message` and 
 | `Input` | Label plus a cream cell bound to a `$variable`. |
 | `Select` | A data-validation dropdown bound to a `$variable`. The cell shows the option label. |
 | `SelectItem` | One dropdown entry. |
-| `Table` / `Col` | An Excel Table (`TableStyleMedium2`) with a totals row when a column is a sum of amounts. |
+| `Table` / `Col` | An Excel Table (`TableStyleMedium2`). Amount columns get `$#,##0` and a `SUBTOTAL` sum in the totals row, rate columns get `0.0%` and an average. |
 | `Chart` | A chart of type bar, column, line, area, pie, or donut. The source range is on `_openui_data`. |
 
 `Input.value` and `Select.value` are the bindable props. Built-ins are the ones in the OpenUI spec (`@Each`, `@Set`, `@Sum`, and the rest of that set). Arithmetic is the operators, not extra functions.

@@ -1,6 +1,6 @@
 # Status
 
-All seven phases are in the tree. Nothing is blocked. The sheet path is verified with the fake workbook. A real Excel is still required for the items in [NOTES.md](NOTES.md).
+All seven phases are in the tree. Nothing is blocked. The three demos were played and edited in Excel on the web; what that covered, and what it did not, is in [NOTES.md](NOTES.md).
 
 ## Phases
 
@@ -35,7 +35,7 @@ lang-core also prints `Unexpected unmapped Comp node: Query`. See NOTES.md. The 
 
 ## Tests
 
-`npm test` — 7 files, 24 tests, all passing. `npm run typecheck` passes. `npm run build` writes `dist/`.
+`npm test` — 7 files, 32 tests, all passing. `npm run typecheck` passes. `npm run build` writes `dist/`.
 
 ## Preview PNGs
 
@@ -45,9 +45,19 @@ lang-core also prints `Unexpected unmapped Comp node: Query`. See NOTES.md. The 
 
 The matching HTML grids are `preview/saas.html`, `preview/sales.html`, and `preview/budget.html`.
 
-## Still needs a real Excel
+## Verified in Excel on the web
 
-Charts, Table chrome, validation dropdowns, gridlines off, a person editing a cell, Excel calculating formulas, and the Insert → Add-ins sideload. Details are in NOTES.md.
+| Demo | Time to done | Checked by hand |
+| --- | --- | --- |
+| SaaS metrics | 3.1 s (was 40 s+, never finished) | KPIs, `$`/`%` table with sum and average totals, line chart, period dropdown refetches metrics |
+| Sales | 2.0 s | Column and doughnut charts, dropdown filter redraws charts and table |
+| Budget | 2.7 s | Input edits recalculate Excel formulas and the chart, Reset button runs from a cell click |
+
+Gridlines off and a clean switch between demos were checked too.
+
+## Still needs checking
+
+A refused frame in real Excel (tested only with a fake host), Excel desktop, a hosted sideload, live model streaming, and bar, area, and pie charts. Details are in NOTES.md.
 
 ## Commands
 
