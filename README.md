@@ -9,6 +9,20 @@
 - **Native.** A Button is a clickable cell, a Select is a dropdown, a Table is an Excel Table, and a Metric that divides two inputs is also an Excel formula, so it stays live after the add-in has drawn it.
 - **Conformant.** The upstream OpenUI 1.0 fixture suite passes 59/59 through lang-core, and 55/55 of the fixtures that have a root render without an unknown component or overlapping cells (see Conformance). Both numbers are stamped into the pane footer at build time.
 
+## Why not just Copilot?
+
+Copilot in Excel is great at working inside your workbook: it writes formulas, builds charts and PivotTables, and carries out multi-step edits. This is a different thing: the model describes a small app, and the add-in draws it as Excel objects that stay interactive.
+
+| | Copilot in Excel | OpenUI for Excel |
+| --- | --- | --- |
+| Needs | A paid Microsoft 365 plan that includes Copilot | Free Excel on the web and this add-in |
+| Model | OpenAI and Anthropic models, from Microsoft's picker | Any OpenAI-compatible endpoint; open-weights `qwen3-next-80b` today |
+| What you get | Edits: cells, formulas, charts, PivotTables | An app: inputs, dropdown filters, buttons with `@Set` / `@Run` / `@Reset`, tables and charts; follow-ups patch only the changed statements |
+| Your data | Edits your sheets in place, with undo | Reads your selection, never writes it; draws only on sheets it created |
+| How the model acts | Changes the workbook itself in edit mode, or proposes a plan first | Never runs code: it writes an OpenUI Lang program and the renderer decides what is drawn. The same program is a portable UI spec that other OpenUI renderers, such as React, draw too |
+
+The Copilot column comes from Microsoft's own documentation, linked in `NOTES.md`.
+
 ## 1. Judge quick start
 
 You need Excel on the web (a Microsoft account is enough) and a place that serves this add-in over HTTPS. Excel refuses a plain HTTP sideload.
