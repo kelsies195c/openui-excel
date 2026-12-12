@@ -3,13 +3,28 @@
 export interface ExcelContext {
   sync(): Promise<void>;
   workbook: {
+    getSelectedRange(): ExcelSelection;
     worksheets: {
       getActiveWorksheet(): ExcelSheet;
       getItem(name: string): ExcelSheet;
       getItemOrNullObject(name: string): ExcelSheet;
       add(name: string): ExcelSheet;
+      items: ExcelSheet[];
+      load(properties: string): void;
     };
   };
+}
+
+export interface ExcelSelection {
+  address: string;
+  rowCount: number;
+  columnCount: number;
+  rowIndex: number;
+  columnIndex: number;
+  values: (string | number | boolean | null)[][];
+  numberFormat: string[][];
+  worksheet: ExcelSheet;
+  load(properties: string): void;
 }
 
 export interface ExcelSheet {
@@ -18,6 +33,7 @@ export interface ExcelSheet {
   showGridlines: boolean;
   visibility: string;
   load(properties: string): void;
+  activate(): void;
   getRangeByIndexes(row: number, col: number, rowCount: number, colCount: number): ExcelRange;
   tables: {
     add(range: ExcelRange, hasHeaders: boolean): ExcelTable;

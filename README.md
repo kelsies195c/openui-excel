@@ -20,9 +20,9 @@ You need Excel on the web (a Microsoft account is enough) and a place that serve
 
    `manifest.xml` at the repo root is rewritten from `manifest.template.xml`. The default origin is `https://localhost:3000`.
 4. In Excel on the web: **Insert → Add-ins → Upload My Add-in**, and choose `manifest.xml`.
-5. Open the **OpenUI for Excel** task pane. Click **SaaS metrics**, **Sales**, or **Budget**. No API key is required. The program streams onto the active sheet.
+5. Open the **OpenUI for Excel** task pane. Click **SaaS metrics**, **Sales**, **Budget**, or **Your data**. No API key is required. The program streams onto the sheet. **Your data** writes a sample `Data` sheet and draws the dashboard on a new `OpenUI` sheet.
 
-The three demos are `demos/saas.oui`, `demos/sales.oui`, and `demos/budget.oui`. Each file is a JSON array of OpenUI chunks, replayed with a short pause so the sheet fills in as the program arrives.
+The demos are `demos/saas.oui`, `demos/sales.oui`, `demos/budget.oui`, and `demos/orders.oui`. Each file is a JSON array of OpenUI chunks, replayed over about seven seconds so the sheet fills in as the program arrives.
 
 To ask a model, type a prompt and click **Draw on the sheet**. The task pane posts to `/api/chat` on its own origin. In development that route is a Vite proxy: it adds the key from the server environment (`OPENUI_LLM_API_BASE`, `OPENUI_LLM_API_KEY`, `OPENUI_LLM_MODEL`), forces the model, caps `max_tokens`, and streams the response. The key never reaches the browser. **Custom endpoint** is optional, for a base URL and key kept in `localStorage`.
 

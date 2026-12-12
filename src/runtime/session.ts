@@ -35,6 +35,8 @@ export interface SessionOptions {
   sheetName?: string;
   /** Apply at most once per interval while chunks are arriving. The last chunk always applies. */
   intervalMs?: number;
+  /** Wait this long after a source-cell edit before re-reading `read_range` queries. */
+  sourceDebounceMs?: number;
   onFrame?: (info: FrameInfo) => void;
   onAction?: (event: ActionEvent) => void;
   /** A frame that failed in the background. The next frame redraws from a clean region. */
@@ -76,6 +78,9 @@ export function createSession(host: ExcelHost, options: SessionOptions = {}): Se
   let timer: ReturnType<typeof setTimeout> | null = null;
   let waiters: Array<() => void> = [];
   let pending: Promise<void> = Promise.resolve();
+  let sourceTimer: ReturnType<typeof setTimeout> | null = null;
+  let watchedSources = "";
+  const sourceDebounce = options.sourceDebounceMs ?? 300;
 
   const report = (error: unknown) => {
     options.onError?.(describeError(error));
@@ -88,6 +93,8 @@ export function createSession(host: ExcelHost, options: SessionOptions = {}): Se
   function restart(): void {
     if (timer) clearTimeout(timer);
     timer = null;
+    if (sourceTimer) clearTimeout(sourceTimer);
+    sourceTimer = null;
     releaseWaiters();
     queries.dispose();
     queries = createQueryManager(createTools(host));
@@ -144,7 +151,10 @@ export function createSession(host: ExcelHost, options: SessionOptions = {}): Se
         lastOps = [];
       }
       const diff = diffOps(lastOps, frame.ops);
-      if (diff.added.length + diff.updated.length + diff.removed.length === 0) return;
+      if (diff.added.length + diff.updated.length + diff.removed.length === 0) {
+        await watchSources().catch(report);
+        return;
+      }
       await applyFrame(host, diff, frame, sheetName, watch);
       lastOps = frame.ops;
     } catch (error) {
@@ -152,6 +162,48 @@ export function createSession(host: ExcelHost, options: SessionOptions = {}): Se
       throw error;
     }
     options.onFrame?.({ ms: Date.now() - started, ops: frame.ops.length, final });
+    await watchSources().catch(report);
+  }
+
+  function scheduleSource(): void {
+    if (sourceTimer) clearTimeout(sourceTimer);
+    sourceTimer = setTimeout(() => {
+      sourceTimer = null;
+      queries.invalidate();
+    }, sourceDebounce);
+  }
+
+  /** Re-read ranges the program queries when the user edits those sheets. */
+  async function watchSources(): Promise<void> {
+    const result = parser.getResult(ended);
+    const ctx = contextFor(result);
+    const names = new Set<string>();
+    for (const query of result.queryStatements) {
+      const tool = query.toolAST ? String(evaluate(query.toolAST, ctx) ?? "") : "";
+      if (tool !== "read_range" || !query.argsAST) continue;
+      const args = evaluate(query.argsAST, ctx);
+      const address = args && typeof args === "object" ? String((args as { address?: unknown }).address ?? "") : "";
+      const parsed = parseAddress(address);
+      if (parsed?.sheet) names.add(parsed.sheet);
+    }
+    const key = [...names].sort().join("|");
+    if (key === watchedSources) return;
+    const known = new Set(watchedSources.split("|").filter(Boolean));
+    watchedSources = key;
+    for (const name of names) {
+      if (known.has(name)) continue;
+      await host.run(async (context) => {
+        const sheet = context.workbook.worksheets.getItemOrNullObject(name);
+        sheet.load("isNullObject");
+        await context.sync();
+        if (sheet.isNullObject) return;
+        // The render never writes this sheet. A scripted edit is still a real change.
+        sheet.onChanged.add(() => {
+          scheduleSource();
+        });
+        await context.sync();
+      });
+    }
   }
 
   function flush(final: boolean): Promise<void> {

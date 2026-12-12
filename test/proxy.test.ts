@@ -59,7 +59,7 @@ describe("program text", () => {
   });
 
   it("spaces each recorded demo across about seven seconds", () => {
-    for (const name of ["saas", "sales", "budget"]) {
+    for (const name of ["saas", "sales", "budget", "orders"]) {
       const chunks = JSON.parse(readFileSync(`demos/${name}.oui`, "utf8")) as string[];
       const total = replayGap(chunks.length) * (chunks.length - 1);
       expect(total).toBeGreaterThanOrEqual(6000);

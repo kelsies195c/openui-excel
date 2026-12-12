@@ -1,6 +1,12 @@
 import { ToolNotFoundError, type ToolProvider } from "@openuidev/lang-core";
 import type { ExcelHost } from "../office/types";
 import { parseAddress } from "../render/address";
+import { shapeValues, type ShapedRange } from "./range-shape";
+
+export interface RangeData extends ShapedRange {
+  address: string;
+  values: unknown[][];
+}
 
 const SALES = [
   { region: "West", rep: "Ada", amount: 42000 },
@@ -43,22 +49,25 @@ export function createTools(host: ExcelHost): ToolProvider {
   };
 }
 
-export async function readRange(host: ExcelHost, address: string): Promise<{ address: string; values: unknown[][] }> {
+const emptyRange = (address: string): RangeData => ({ address, values: [], headers: [], types: [], rows: [] });
+
+export async function readRange(host: ExcelHost, address: string): Promise<RangeData> {
   const parsed = parseAddress(address);
-  if (!parsed) return { address, values: [] };
-  const values = await host.run(async (context) => {
+  if (!parsed) return emptyRange(address);
+  const loaded = await host.run(async (context) => {
     const sheet = parsed.sheet
       ? context.workbook.worksheets.getItemOrNullObject(parsed.sheet)
       : context.workbook.worksheets.getActiveWorksheet();
     if (parsed.sheet) {
       sheet.load("isNullObject");
       await context.sync();
-      if (sheet.isNullObject) return [] as unknown[][];
+      if (sheet.isNullObject) return null;
     }
     const range = sheet.getRangeByIndexes(parsed.row, parsed.col, parsed.rows, parsed.cols);
-    range.load("values");
+    range.load("values,numberFormat");
     await context.sync();
-    return range.values as unknown[][];
+    return { values: range.values as unknown[][], formats: range.numberFormat };
   });
-  return { address, values };
+  if (!loaded) return emptyRange(address);
+  return { address, values: loaded.values, ...shapeValues(loaded.values, loaded.formats) };
 }

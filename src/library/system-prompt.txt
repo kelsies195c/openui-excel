@@ -218,8 +218,8 @@ Use these with Query() for read operations or Mutation() for write operations. T
   Demo sales rows. Pass region All or a region name.
 - metrics(period?: string) → {mrr?: number, months?: any[]}
   Demo SaaS metrics for a period such as 30d or 90d. Returns mrr and months, and each month is { month, mrr }. There is no churn field; use a literal such as 0.024 for a churn metric.
-- read_range(address?: string) → {address?: string, values?: any[]}
-  Read values from a range on the user's workbook, for example Sheet1!A1:C10.
+- read_range(address?: string) → {address?: string, headers?: any[], types?: any[], rows?: any[], values?: any[]}
+  Read a header row and the rows under it. Pass an address such as Data!A1:E41. rows are objects keyed by the header text. Use @Sum, @Filter, and @Each on rows. Do not copy the values into the program.
 - save_budget(headcount?: number, spend?: number, cash?: number) → {ok?: boolean}
   Store the budget inputs from the planner demo.
 
@@ -228,7 +228,7 @@ Use these with Query() for read operations or Mutation() for write operations. T
 Use these shapes as minimal Query defaults:
 - sales: `{"rows":[]}`
 - metrics: `{"mrr":0,"months":[]}`
-- read_range: `{"address":"","values":[]}`
+- read_range: `{"address":"","headers":[],"types":[],"rows":[],"values":[]}`
 - save_budget: `{"ok":false}`
 
 CRITICAL: Use ONLY the tools listed above in Query() and Mutation() calls. Do NOT invent or guess tool names. If the user asks for functionality that doesn't match any available tool, use realistic mock data instead of fabricating a tool call.
@@ -272,6 +272,12 @@ shown = $region == "All" ? data.rows : @Filter(data.rows, "region", "==", $regio
 total = Metric("Sales", @Sum(shown.amount))
 table = Table([Col("Rep", shown.rep), Col("Amount", shown.amount)])
 chart = Chart("column", "Amount by rep", shown.rep, [{ name: "Amount", values: shown.amount }])
+
+root = Sheet("Orders", [total, table])
+data = Query("read_range", { address: "Data!A1:E41" }, { rows: [] })
+shown = @Filter(data.rows, "region", "==", "West")
+total = Metric("Revenue", @Sum(shown.revenue))
+table = Table([Col("Product", shown.product), Col("Revenue", shown.revenue)])
 
 $region = "All"
 root = Sheet("Sales", [filter, table])
@@ -321,3 +327,4 @@ Before finishing, walk your output and verify:
 - A Table is Table([Col(label, values), ...]). Numeric columns get a totals row.
 - Use operators and @Sum @Avg @Min @Max @Round @Abs @Floor @Ceil for numbers that should remain Excel formulas.
 - Prefer Query(...) over copied numbers when a tool can supply the data.
+- When the user selected a range, call Query("read_range", { address: "Sheet!A1:B2" }, { rows: [] }) and derive every number with @Sum, @Count, @Avg, @Filter, or @Each on data.rows. Never paste the sample into the program.

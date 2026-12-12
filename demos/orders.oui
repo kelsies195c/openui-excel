@@ -1,0 +1,19 @@
+[
+  "root = Sheet(\"Orders\", [kpis, filter, byRegion, table, tags])\n",
+  "data = Query(\"read_range\", { address: \"Data!A1:E41\" }, { rows: [] })\n",
+  "$region = \"All\"\n",
+  "filter = Select(\"region\", [SelectItem(\"All\", \"All regions\"), SelectItem(\"West\", \"West\"), SelectItem(\"East\", \"East\"), SelectItem(\"North\", \"North\"), SelectItem(\"South\", \"South\")], $region)\n",
+  "shown = $region == \"All\" ? data.rows : @Filter(data.rows, \"region\", \"==\", $region)\n",
+  "kpis = Stack([orders, units, revenue], \"row\")\n",
+  "orders = Metric(\"Orders\", @Count(shown))\n",
+  "units = Metric(\"Units\", @Sum(shown.units))\n",
+  "revenue = Metric(\"Revenue\", @Sum(shown.revenue))\n",
+  "west = @Sum(@Filter(data.rows, \"region\", \"==\", \"West\").revenue)\n",
+  "east = @Sum(@Filter(data.rows, \"region\", \"==\", \"East\").revenue)\n",
+  "north = @Sum(@Filter(data.rows, \"region\", \"==\", \"North\").revenue)\n",
+  "south = @Sum(@Filter(data.rows, \"region\", \"==\", \"South\").revenue)\n",
+  "byRegion = Chart(\"column\", \"Revenue by region\", [\"West\", \"East\", \"North\", \"South\"], [{ name: \"Revenue\", values: [west, east, north, south] }])\n",
+  "highlights = @Each(@Filter(shown, \"revenue\", \">\", 800), \"row\", Tag(row.product, \"green\"))\n",
+  "tags = Stack(highlights, \"row\")\n",
+  "table = Table([Col(\"Date\", shown.date), Col(\"Region\", shown.region), Col(\"Product\", shown.product), Col(\"Units\", shown.units), Col(\"Revenue\", shown.revenue)])\n"
+]

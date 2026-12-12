@@ -218,6 +218,7 @@ export const excelPromptOptions: PromptOptions = {
     "A Table is Table([Col(label, values), ...]). Numeric columns get a totals row.",
     "Use operators and @Sum @Avg @Min @Max @Round @Abs @Floor @Ceil for numbers that should remain Excel formulas.",
     "Prefer Query(...) over copied numbers when a tool can supply the data.",
+    "When the user selected a range, call Query(\"read_range\", { address: \"Sheet!A1:B2\" }, { rows: [] }) and derive every number with @Sum, @Count, @Avg, @Filter, or @Each on data.rows. Never paste the sample into the program.",
   ],
   examples: [
     [
@@ -245,6 +246,13 @@ export const excelPromptOptions: PromptOptions = {
       'table = Table([Col("Rep", shown.rep), Col("Amount", shown.amount)])',
       'chart = Chart("column", "Amount by rep", shown.rep, [{ name: "Amount", values: shown.amount }])',
     ].join("\n"),
+    [
+      'root = Sheet("Orders", [total, table])',
+      'data = Query("read_range", { address: "Data!A1:E41" }, { rows: [] })',
+      'shown = @Filter(data.rows, "region", "==", "West")',
+      'total = Metric("Revenue", @Sum(shown.revenue))',
+      'table = Table([Col("Product", shown.product), Col("Revenue", shown.revenue)])',
+    ].join("\n"),
   ],
   toolExamples: [
     [
@@ -270,9 +278,15 @@ export const excelPromptOptions: PromptOptions = {
     ),
     tool(
       "read_range",
-      "Read values from a range on the user's workbook, for example Sheet1!A1:C10.",
+      "Read a header row and the rows under it. Pass an address such as Data!A1:E41. rows are objects keyed by the header text. Use @Sum, @Filter, and @Each on rows. Do not copy the values into the program.",
       { address: { type: "string" } },
-      { address: { type: "string" }, values: { type: "array" } },
+      {
+        address: { type: "string" },
+        headers: { type: "array" },
+        types: { type: "array" },
+        rows: { type: "array" },
+        values: { type: "array" },
+      },
     ),
     tool(
       "save_budget",

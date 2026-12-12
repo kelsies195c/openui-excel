@@ -1,4 +1,4 @@
-import type { ChangedArgs, ExcelChart, ExcelContext, ExcelHost, ExcelRange, ExcelSheet, ExcelTable } from "../src/office/types";
+import type { ChangedArgs, ExcelChart, ExcelContext, ExcelHost, ExcelRange, ExcelSelection, ExcelSheet, ExcelTable } from "../src/office/types";
 import type { CellSnapshot, ChartSnapshot, SheetSnapshot } from "../src/render/snapshot";
 import { toA1 } from "../src/render/address";
 
@@ -54,7 +54,9 @@ export interface FakeExcel extends ExcelHost {
   value(sheet: string, row: number, col: number): string | number | boolean | null | undefined;
   readonly selection: string;
   triggerSelection(address: string): void;
-  triggerChanged(address: string, value: unknown): void;
+  triggerChanged(address: string, value: unknown, sheetName?: string): void;
+  /** A rectangular selection, used by describeSelection. */
+  selectRange(sheet: string, row: number, col: number, rows: number, cols: number): void;
 }
 
 const blank = (): Cell => ({
@@ -81,6 +83,7 @@ export function createFakeExcel(options?: { excelApi18?: boolean }): FakeExcel {
   const excelApi18 = options?.excelApi18 !== false;
   let syncCount = 0;
   let active = "Sheet1";
+  const picked = { sheet: "Sheet1", row: 0, col: 0, rows: 1, cols: 1 };
 
   const ensure = (name: string): SheetData => {
     let sheet = sheets.get(name);
@@ -130,7 +133,15 @@ export function createFakeExcel(options?: { excelApi18?: boolean }): FakeExcel {
         jobs.length = 0;
       },
       workbook: {
+        getSelectedRange: () => selectedRange(ctx),
         worksheets: {
+          items: [] as ExcelSheet[],
+          load(properties: string) {
+            ctx.queue(() => {
+              if (!properties.includes("name")) return;
+              ctx.workbook.worksheets.items = [...sheets.keys()].map((name) => handle(ensure(name), ctx));
+            });
+          },
           getActiveWorksheet: () => handle(ensure(active), ctx),
           getItemOrNullObject: (name: string) => handle(sheets.get(name) ?? null, ctx),
           getItem: (name: string) => {
@@ -206,8 +217,40 @@ export function createFakeExcel(options?: { excelApi18?: boolean }): FakeExcel {
           );
         },
       },
+      activate() {
+        ctx.queue(() => {
+          if (data) active = data.name;
+        });
+      },
     } as ExcelSheet;
     return sheet;
+  }
+
+  function selectedRange(ctx: ReturnType<typeof createContext>): ExcelSelection {
+    const data = ensure(picked.sheet);
+    const api = range(data, ctx, picked.row, picked.col, picked.rows, picked.cols);
+    const fields = { address: "", rowCount: 0, columnCount: 0, rowIndex: 0, columnIndex: 0 };
+    const previous = api.load.bind(api);
+    api.load = (properties: string) => {
+      previous(properties);
+      ctx.queue(() => {
+        const end = toA1(picked.row + picked.rows - 1, picked.col + picked.cols - 1);
+        fields.address =
+          picked.rows === 1 && picked.cols === 1 ? toA1(picked.row, picked.col) : `${toA1(picked.row, picked.col)}:${end}`;
+        fields.rowCount = picked.rows;
+        fields.columnCount = picked.cols;
+        fields.rowIndex = picked.row;
+        fields.columnIndex = picked.col;
+      });
+    };
+    const selection = api as ExcelRange & ExcelSelection;
+    Object.defineProperty(selection, "worksheet", { value: handle(data, ctx) });
+    Object.defineProperty(selection, "address", { get: () => fields.address });
+    Object.defineProperty(selection, "rowCount", { get: () => fields.rowCount });
+    Object.defineProperty(selection, "columnCount", { get: () => fields.columnCount });
+    Object.defineProperty(selection, "rowIndex", { get: () => fields.rowIndex });
+    Object.defineProperty(selection, "columnIndex", { get: () => fields.columnIndex });
+    return selection;
   }
 
   const fake: FakeExcel = {
@@ -229,15 +272,24 @@ export function createFakeExcel(options?: { excelApi18?: boolean }): FakeExcel {
       sheet.selected = address;
       for (const handler of sheet.selection) handler(address);
     },
-    triggerChanged(address: string, value: unknown) {
-      const parsed = /^([A-Z]+)(\d+)$/.exec(address.replace(/.*!/, ""));
+    triggerChanged(address: string, value: unknown, sheetName?: string) {
+      const named = address.includes("!") ? address.split("!")[0].replaceAll("'", "") : sheetName;
+      const local = address.includes("!") ? address.split("!").slice(1).join("!") : address;
+      const sheet = ensure(named || active);
+      const parsed = /^([A-Z]+)(\d+)$/.exec(local);
       if (parsed) {
         const col = parsed[1].split("").reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0) - 1;
         const row = Number(parsed[2]) - 1;
-        cell(ensure(active), row, col).value = value as Cell["value"];
+        cell(sheet, row, col).value = value as Cell["value"];
       }
-      for (const handler of ensure(active).changed) handler(address, value, "Unknown");
-      // A person's edit. The add-in's own writes never reach these handlers.
+      for (const handler of sheet.changed) handler(local, value, "Unknown");
+    },
+    selectRange(sheet: string, row: number, col: number, rows: number, cols: number) {
+      picked.sheet = sheet;
+      picked.row = row;
+      picked.col = col;
+      picked.rows = rows;
+      picked.cols = cols;
     },
   };
   return fake;
@@ -391,19 +443,36 @@ function range(
       ctx.queue(() => {
         if (!data) return;
         for (let r = row; r < row + rowCount; r++) {
-          for (let c = col; c < col + colCount; c++) data.cells.set(`${r},${c}`, blank());
+          for (let c = col; c < col + colCount; c++) {
+            const item = data.cells.get(`${r},${c}`);
+            // Excel on the web throws GeneralException if you clear a merged cell before unmerging it.
+            if (item && (item.hidden || item.mergeRows > 1 || item.mergeCols > 1)) {
+              throw new Error("GeneralException at Range.clear");
+            }
+            data.cells.set(`${r},${c}`, blank());
+          }
         }
       });
     },
     load(properties: string) {
       ctx.queue(() => {
-        if (!data || !properties.includes("values")) return;
-        const matrix: (string | number | boolean | null)[][] = [];
-        for (let r = 0; r < rowCount; r++) {
-          matrix[r] = [];
-          for (let c = 0; c < colCount; c++) matrix[r][c] = take(data, row + r, col + c).value;
+        if (!data) return;
+        if (properties.includes("values")) {
+          const matrix: (string | number | boolean | null)[][] = [];
+          for (let r = 0; r < rowCount; r++) {
+            matrix[r] = [];
+            for (let c = 0; c < colCount; c++) matrix[r][c] = take(data, row + r, col + c).value;
+          }
+          loaded = matrix;
         }
-        loaded = matrix;
+        if (properties.includes("numberFormat")) {
+          const matrix: string[][] = [];
+          for (let r = 0; r < rowCount; r++) {
+            matrix[r] = [];
+            for (let c = 0; c < colCount; c++) matrix[r][c] = take(data, row + r, col + c).numFmt ?? "General";
+          }
+          loadedFormats = matrix;
+        }
       });
     },
     select() {
@@ -415,6 +484,7 @@ function range(
     },
   };
   let loaded: (string | number | boolean | null)[][] = [];
+  let loadedFormats: string[][] = [];
   Object.defineProperty(api, "values", {
     get() {
       return loaded;
@@ -454,6 +524,9 @@ function range(
     },
   });
   Object.defineProperty(api, "numberFormat", {
+    get() {
+      return loadedFormats;
+    },
     set(matrix: string[][]) {
       ctx.queue(() => {
         if (!data) return;

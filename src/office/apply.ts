@@ -75,7 +75,7 @@ export async function resetSheet(host: ExcelHost, sheetName?: string): Promise<s
   });
 }
 
-function drop(sheet: ExcelSheet, op: Op): void {
+function drop(sheet: ExcelSheet, op: Op, sheetName: string): void {
   switch (op.kind) {
     case "cell":
       rangeOf(sheet, op.row, op.col).clear();
@@ -89,10 +89,13 @@ function drop(sheet: ExcelSheet, op: Op): void {
     case "rowHeight":
       rangeOf(sheet, op.row, 0).format.useStandardHeight = true;
       break;
-    case "table":
-      sheet.tables.getItem(op.name).delete();
-      rangeOf(sheet, op.row, op.col, tableHeight(op), Math.max(op.headers.length, 1)).clear();
+    case "table": {
+      sheet.tables.getItem(excelTableName(sheetName, op.name)).delete();
+      const body = rangeOf(sheet, op.row, op.col, tableHeight(op), Math.max(op.headers.length, 1));
+      body.unmerge();
+      body.clear();
       break;
+    }
     case "chart":
       sheet.charts.getItem(chartName(op)).delete();
       break;
@@ -130,13 +133,42 @@ function columnRef(header: string): string {
   return header.replace(/(['[\]#])/g, "'$1");
 }
 
-function writeTable(sheet: ExcelSheet, op: TableOp): void {
+/** Table names are unique in the workbook, so a second sheet cannot reuse `OpenUI_table`. */
+function excelTableName(sheetName: string, opName: string): string {
+  const sheet = sheetName.replace(/[^A-Za-z0-9]/g, "");
+  if (!sheet || sheet === "Sheet1") return opName;
+  return `${opName}_${sheet}`.slice(0, 250);
+}
+
+function sameTableShape(a: TableOp, b: TableOp): boolean {
+  return (
+    a.row === b.row &&
+    a.col === b.col &&
+    a.totals === b.totals &&
+    a.rows.length === b.rows.length &&
+    a.headers.length === b.headers.length &&
+    a.headers.every((header, index) => header === b.headers[index]) &&
+    a.formats.length === b.formats.length &&
+    a.formats.every((format, index) => format === b.formats[index])
+  );
+}
+
+/** Rewrite the body of a table that did not move or change size. Recreating it makes Excel throw on showTotals. */
+function updateTable(sheet: ExcelSheet, op: TableOp): void {
   const width = Math.max(op.headers.length, 1);
+  if (op.rows.length === 0) return;
+  const values = op.rows.map((row) => row.map((value) => value ?? ""));
+  rangeOf(sheet, op.row + 1, op.col, values.length, width).values = values;
+}
+
+function writeTable(sheet: ExcelSheet, op: TableOp, sheetName: string): void {
+  const width = Math.max(op.headers.length, 1);
+  const name = excelTableName(sheetName, op.name);
   const body = [op.headers, ...op.rows.map((row) => row.map((value) => value ?? ""))];
   const range = rangeOf(sheet, op.row, op.col, body.length, width);
   range.values = body;
   const table = sheet.tables.add(range, true);
-  table.name = op.name;
+  table.name = name;
   table.style = "TableStyleMedium2";
   if (op.totals) {
     table.showTotals = true;
@@ -144,7 +176,7 @@ function writeTable(sheet: ExcelSheet, op: TableOp): void {
     table.getTotalRowRange().formulas = [
       op.headers.map((header, index) => {
         const kind = op.summary[index];
-        if (kind) return `=SUBTOTAL(${kind === "sum" ? 109 : 101},${op.name}[${columnRef(header)}])`;
+        if (kind) return `=SUBTOTAL(${kind === "sum" ? 109 : 101},${name}[${columnRef(header)}])`;
         return index === 0 ? "Total" : "";
       }),
     ];
@@ -217,7 +249,23 @@ export async function applyFrame(
     const sheet = context.workbook.worksheets.getItem(sheetName);
     bind?.(sheet);
 
-    for (const op of diff.removed) drop(sheet, op);
+    const previousTable = new Map<string, TableOp>();
+    for (const op of diff.removed) if (op.kind === "table") previousTable.set(op.name, op);
+    const inPlace = new Set<string>();
+    for (const op of diff.updated) {
+      if (op.kind !== "table") continue;
+      const previous = previousTable.get(op.name);
+      if (previous && sameTableShape(previous, op)) inPlace.add(op.name);
+    }
+
+    // Unmerge and delete tables before clearing cells. Excel refuses Range.clear on a merge or a table body.
+    for (const op of diff.removed) {
+      if (op.kind === "table" && inPlace.has(op.name)) continue;
+      if (op.kind === "merge" || op.kind === "table" || op.kind === "chart") drop(sheet, op, sheetName);
+    }
+    for (const op of diff.removed) {
+      if (op.kind !== "merge" && op.kind !== "table" && op.kind !== "chart") drop(sheet, op, sheetName);
+    }
 
     const writing = [...diff.added, ...diff.updated];
     for (const op of writing) {
@@ -235,7 +283,10 @@ export async function applyFrame(
         const cell = rangeOf(sheet, op.row, op.col);
         cell.dataValidation.clear();
         cell.dataValidation.rule = { list: { inCellDropDown: true, source: op.list.join(",") } };
-      } else if (op.kind === "table") writeTable(sheet, op);
+      } else if (op.kind === "table") {
+        if (inPlace.has(op.name)) updateTable(sheet, op);
+        else writeTable(sheet, op, sheetName);
+      }
     }
 
     const data = context.workbook.worksheets.getItem(DATA_SHEET);

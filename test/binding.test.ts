@@ -107,7 +107,13 @@ describe("bindings, buttons, and tools", () => {
     expect(texts).not.toContain("Cio");
     expect(fake.value("Notes", 0, 0)).toBe("kept");
 
-    expect(await readRange(fake, "Notes!A1")).toEqual({ address: "Notes!A1", values: [["kept"]] });
+    expect(await readRange(fake, "Notes!A1")).toEqual({
+      address: "Notes!A1",
+      values: [["kept"]],
+      headers: ["kept"],
+      types: ["string"],
+      rows: [],
+    });
 
     const queried = createSession(fake, { intervalMs: 0 });
     await queried.replay([

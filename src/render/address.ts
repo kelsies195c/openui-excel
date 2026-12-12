@@ -1,3 +1,13 @@
+export function quoteSheet(name: string): string {
+  return /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) ? name : `'${name.replaceAll("'", "''")}'`;
+}
+
+/** `Data` + `A1:E41` → `Data!A1:E41`. Names with spaces are quoted. */
+export function qualify(sheet: string, localAddress: string): string {
+  const local = localAddress.includes("!") ? localAddress.split("!").slice(1).join("!") : localAddress;
+  return `${quoteSheet(sheet)}!${local}`;
+}
+
 export function toA1(row: number, col: number): string {
   let n = col + 1;
   let letters = "";

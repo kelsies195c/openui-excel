@@ -1,16 +1,19 @@
 import saas from "../../demos/saas.oui?raw";
 import sales from "../../demos/sales.oui?raw";
 import budget from "../../demos/budget.oui?raw";
+import orders from "../../demos/orders.oui?raw";
 import prompt from "../library/system-prompt.txt?raw";
 import { officeHost } from "../office/excel";
+import { describeSelection, nextDashboardSheet, writeOrders } from "../office/workbook";
 import type { ExcelHost } from "../office/types";
 import { describeError } from "../office/apply";
+import { selectionBrief } from "../runtime/range-shape";
 import { createSession, type FrameInfo, type Session } from "../runtime/session";
 import { replayGap } from "./replay";
 import { healRequest, programText, streamChat, type ChatMessage } from "./stream";
 import "./pane.css";
 
-const DEMOS: Record<string, string> = { saas, sales, budget };
+const DEMOS: Record<string, string> = { saas, sales, budget, orders };
 const STORAGE = "openui-excel.settings";
 
 interface Settings {
@@ -23,6 +26,7 @@ interface Settings {
 
 const app = document.getElementById("app");
 let session: Session | null = null;
+let sessionKey = "";
 let busy = false;
 let frames: FrameInfo[] = [];
 
@@ -51,11 +55,12 @@ function boot(): void {
     ["saas", "SaaS metrics"],
     ["sales", "Sales"],
     ["budget", "Budget"],
+    ["orders", "Your data"],
   ] as const) {
     const button = document.createElement("button");
     button.type = "button";
     button.textContent = label;
-    button.addEventListener("click", () => void play(id));
+    button.addEventListener("click", () => void (id === "orders" ? playOrders() : play(id)));
     demos.append(button);
   }
 
@@ -172,10 +177,14 @@ function excelHost(): ExcelHost | null {
   return officeHost();
 }
 
-function sheet(): Session | null {
+function openSession(sheetName?: string): Session | null {
   const host = excelHost();
   if (!host) return null;
-  session ??= createSession(host, {
+  const key = sheetName ?? "";
+  if (session && sessionKey === key) return session;
+  sessionKey = key;
+  session = createSession(host, {
+    sheetName,
     intervalMs: 250,
     onFrame(info) {
       frames.push(info);
@@ -196,7 +205,7 @@ async function play(name: string): Promise<void> {
   const chunks = JSON.parse(DEMOS[name] ?? "[]") as string[];
   setBusy(true);
   writeStream("");
-  const live = sheet();
+  const live = openSession();
   const started = Date.now();
   frames = [];
   try {
@@ -235,6 +244,51 @@ async function play(name: string): Promise<void> {
   }
 }
 
+async function playOrders(): Promise<void> {
+  if (busy) return;
+  const host = excelHost();
+  if (!host) {
+    setStatus("Open this add-in in Excel to draw on the sheet.");
+    return;
+  }
+  setBusy(true);
+  writeStream("");
+  const started = Date.now();
+  frames = [];
+  try {
+    setStatus("Writing sample orders to Data.");
+    await writeOrders(host);
+    const live = openSession(await nextDashboardSheet(host));
+    if (!live) return;
+    const chunks = JSON.parse(orders) as string[];
+    setStatus("Streaming onto the sheet.");
+    await live.begin();
+    let shown = "";
+    for (let index = 0; index < chunks.length; index++) {
+      shown += chunks[index];
+      writeStream(shown);
+      const last = index === chunks.length - 1;
+      if (last) {
+        setStatus("Finishing the sheet.");
+        await live.push(chunks[index], true);
+      } else {
+        void live.push(chunks[index], false);
+        await new Promise((resolve) => setTimeout(resolve, replayGap(chunks.length)));
+      }
+    }
+    await live.idle();
+    const seconds = ((Date.now() - started) / 1000).toFixed(1);
+    setStatus(`On the sheet in ${seconds} s, ${frames.length} frames. Edit a revenue cell on Data.`);
+    window.openuiRun = { demo: "orders", ms: Date.now() - started, frames };
+  } catch (error) {
+    const message = describeError(error);
+    window.openuiRun = { demo: "orders", ms: Date.now() - started, frames, error: message };
+    setStatus(`Excel error: ${message}`, true);
+  } finally {
+    setBusy(false);
+  }
+}
+
 async function askModel(text: string): Promise<void> {
   if (busy) return;
   const request = text.trim();
@@ -247,16 +301,35 @@ async function askModel(text: string): Promise<void> {
     setStatus("Add an API key under Custom endpoint, or leave that option off.");
     return;
   }
-  const live = sheet();
-  if (!live) {
+  const host = excelHost();
+  if (!host) {
     setStatus("Open this add-in in Excel to draw on the sheet.");
     return;
   }
   setBusy(true);
   writeStream("");
+  let note = "";
+  let live: Session | null;
+  try {
+    const brief = await describeSelection(host);
+    if (brief) {
+      note = selectionBrief(brief);
+      live = openSession(await nextDashboardSheet(host));
+    } else {
+      live = openSession();
+    }
+  } catch (error) {
+    setStatus(describeError(error), true);
+    setBusy(false);
+    return;
+  }
+  if (!live) {
+    setBusy(false);
+    return;
+  }
   const messages: ChatMessage[] = [
     { role: "system", content: prompt },
-    { role: "user", content: request },
+    { role: "user", content: note ? `${request}\n\n${note}` : request },
   ];
   const started = Date.now();
   frames = [];
