@@ -7,7 +7,7 @@ Local repository, not deployed (see `DEPLOY.md`). Everything below was checked i
 | Command | Result |
 | --- | --- |
 | `npm run typecheck` | passes |
-| `npm test` | 9 files, 69 tests, all passing, no network |
+| `npm test` | 9 files, 77 tests, all passing, no network |
 | `npm run conformance` | upstream fixtures 59/59, renderer 55/55 (what these mean is in the README) |
 
 ## Correctness and safety (verified in Excel on the web)
@@ -42,6 +42,15 @@ Live, paced, each read back with `Excel.run`. Screenshots `preview/after/prompt-
 | 12 | Reading tracker with buttons | correct | **Log 50 pages** took Pages read 120 to 170 and Progress to 44.3%, Pages left 579; **Start over** back to 120 |
 
 10 of 12 fully correct, 2 partly. The first round found three more failures that are now caught before drawing: `$remaining` used for a computed value (blank metric), `$data = Query(...)` (dashboard of zeros), and `shown = ... shown ...` (circular filter).
+
+## Inline controls and chart type changes (fixed, verified in Excel on the web)
+
+| Item | How it was checked |
+| --- | --- |
+| A `Select` or `Input` written inline, as in `filters = Stack([Select(...), Select(...)], "row")`, did nothing | Cause: a binding was only made for a node with its own statement name. Every element now gets an identity, its statement name or its parent statement plus the path to it (`filters.children.0`), so inline controls, buttons, tables and charts are bound and keyed the same way across redraws and patches. Live: "Dashboard of this with a region filter and a product filter" on `Data!A1:E41`, then an edit that put both dropdowns inline in one row. Picking **West** from the inline dropdown read back Total Revenue 4715, Units 40, Avg 471.50, Orders 10; adding **Desk** gave 1080, 9, 360, 3; both charts followed. All equal the sums of the matching `Data` rows. Screenshots `preview/after/inline-select-*.png`. |
+| Changing a chart from donut back to bar redrew the sheet from scratch | Cause: Excel on the web refuses `ChartAxis.minimum` on a bar chart that was a pie or donut, even after the type change has synced, once its category axis has had `tickLabelPosition` set. A round chart that gets axes now goes through a column chart first, axes are set in a later sync and only for types that have them, and a refused axis is cosmetic, like colours. Live edits: region chart bar → donut → bar, product chart bar → pie → line → area → bar. Each read back the new type (`BarClustered` with value axis minimum 0 at the end) with the same Excel chart and table ids, so nothing was redrawn. Screenshots `preview/after/chart-donut.png`, `chart-bar-again.png`. |
+
+A model can still write a valid program whose table ignores the filter. In this run the dashboard's own table, a nested `@Each`, paired regions with products row by row. That is the model's program, not the binding.
 
 ## Look and feel
 

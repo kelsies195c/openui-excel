@@ -47,6 +47,16 @@ Evaluating a `Query` prints `[openui] Unexpected unmapped Comp node: Query`. It 
 - Still not tried: Excel on Windows or Mac, a hosted sideload, the Cloudflare Worker (written, bundles with esbuild, never run).
 - The Chrome profile and certificate used for the rig hold a Microsoft session. Delete them when the work is done.
 
+## Chart type changes in Excel on the web (checked 2026-12-12)
+
+Probed on a scratch sheet with `Excel.run`, then deleted:
+
+- On a fresh chart, changing the type and setting `valueAxis.minimum` in one batch worked for every pair tried (bar, line, area, column, pie, doughnut).
+- The renderer's own sequence failed: a bar chart whose `categoryAxis.tickLabelPosition` had been set to `Low`, turned into a doughnut or a pie, then back into `BarClustered`, refuses `valueAxis.minimum` with `InvalidOperation`, even when the type change has synced first. The value axis is visible and reads back `minimum = null`. Line, area and column charts on the same path accept it.
+- Going through `ColumnClustered` first (sync, then the target type, sync, then the axes) worked for all 24 paths from bar, line or area, through doughnut or pie, to bar, line, area or column.
+
+The fake workbook refuses axis properties on a pie or doughnut, counts a type change only after a sync, and refuses `minimum` on a bar that came straight from a round chart, so `test/apply.test.ts` fails on the old order.
+
 ## Copilot in Excel, for the README comparison (checked 2026-12-12)
 
 The "Why not just Copilot?" section and the comparison beat in the story video rest on these Microsoft pages. Nothing here was tried in a Copilot-licensed workbook.
