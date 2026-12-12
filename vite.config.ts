@@ -16,7 +16,11 @@ export default defineConfig({
     outDir: "dist",
     emptyOutDir: true,
     rollupOptions: {
-      input: resolve(__dirname, "taskpane.html"),
+      // The add-in pane, and the browser playground that runs the same pane on an in-memory workbook.
+      input: {
+        taskpane: resolve(__dirname, "taskpane.html"),
+        playground: resolve(__dirname, "playground.html"),
+      },
     },
   },
   server: {

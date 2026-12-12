@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>OpenUI for Excel · Playground</title>
+    <meta name="description" content="Try the OpenUI for Excel renderer in your browser: the same renderer and runtime as the add-in, drawing on an in-memory workbook." />
+    <link rel="icon" href="/icon-32.png" />
+  </head>
+  <body class="pg">
+    <div class="pg-banner">
+      <span class="pg-brand"><span class="pg-logo" aria-hidden="true"></span>OpenUI for Excel</span>
+      <span class="pg-note">Browser preview of the same renderer · the real thing runs in Excel</span>
+      <a class="pg-real" href="/#excel">Run it in real Excel</a>
+    </div>
+    <main class="pg-main">
+      <section id="book" class="pg-book" aria-label="Workbook"></section>
+      <aside class="pg-pane">
+        <div class="pg-pane-title">OpenUI for Excel <span aria-hidden="true">···</span></div>
+        <div id="app">OpenUI for Excel</div>
+      </aside>
+    </main>
+    <script type="module" src="/src/playground/main.ts"></script>
+  </body>
+</html>

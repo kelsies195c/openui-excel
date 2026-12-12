@@ -1,0 +1,603 @@
+/* The playground's workbook chrome. The pane on the right uses the add-in's own pane.css. */
+
+html,
+body.pg {
+  height: 100%;
+}
+
+body.pg {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: #f3f3f3;
+  color: #242424;
+}
+
+.pg-banner {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-shrink: 0;
+  height: 40px;
+  padding: 0 16px;
+  background: #107c41;
+  color: #ffffff;
+  font-size: 13px;
+}
+
+.pg-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 650;
+  font-size: 14px;
+  white-space: nowrap;
+}
+
+.pg-logo {
+  width: 18px;
+  height: 18px;
+  border-radius: 3px;
+  background: linear-gradient(135deg, #ffffff 0 50%, #c4a35a 50% 100%);
+  box-shadow: inset 0 0 0 2px #ffffff;
+}
+
+.pg-note {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  opacity: 0.92;
+}
+
+.pg-real {
+  flex-shrink: 0;
+  color: #107c41;
+  background: #ffffff;
+  border-radius: 4px;
+  padding: 4px 12px;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.pg-real:hover {
+  background: #e8f3ec;
+}
+
+.pg-main {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+.pg-book {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background: #ffffff;
+}
+
+.pg-pane {
+  width: 380px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  border-left: 1px solid #e0e0e0;
+  background: #ffffff;
+}
+
+.pg-pane-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-shrink: 0;
+  height: 44px;
+  padding: 0 16px;
+  font-size: 15px;
+  font-weight: 600;
+  color: #242424;
+  border-bottom: 1px solid #edebe9;
+}
+
+.pg-pane-title span {
+  color: #616161;
+  font-weight: 400;
+  letter-spacing: 0.1em;
+}
+
+.pg-pane #app {
+  flex: 1;
+  min-height: 0;
+  height: auto;
+}
+
+/* Formula bar */
+
+.pg-fx {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  flex-shrink: 0;
+  padding: 6px 10px;
+  border-bottom: 1px solid #e0e0e0;
+  background: #ffffff;
+  font-family: "Segoe UI", system-ui, sans-serif;
+  font-size: 13px;
+}
+
+.pg-namebox {
+  width: 110px;
+  flex-shrink: 0;
+  padding: 3px 8px;
+  border: 1px solid #d1d1d1;
+  border-radius: 4px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.pg-fx-icon {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+  padding: 0 8px;
+  border: 1px solid #d1d1d1;
+  border-radius: 4px;
+  color: #bdbdbd;
+}
+
+.pg-fx-icon i {
+  color: #616161;
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 13px;
+}
+
+.pg-fx-text {
+  flex: 1;
+  min-width: 0;
+  padding: 3px 8px;
+  border: 1px solid #d1d1d1;
+  border-radius: 4px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-height: 1.6em;
+}
+
+.pg-fx-text.formula {
+  color: #1a1a1a;
+}
+
+/* Grid */
+
+.pg-grid {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  outline: none;
+  background: #ffffff;
+  cursor: cell;
+  user-select: none;
+  font-family: "Segoe UI", system-ui, sans-serif;
+}
+
+.pg-colhdr {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  height: 22px;
+  background: #f5f5f5;
+  border-bottom: 1px solid #d1d1d1;
+}
+
+.pg-corner {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  width: 44px;
+  height: 22px;
+  background: #f5f5f5 linear-gradient(315deg, #bdbdbd 0 7px, transparent 7px);
+  background-origin: content-box;
+  padding: 0 3px 3px 0;
+  border-right: 1px solid #d1d1d1;
+}
+
+.pg-letters {
+  position: absolute;
+  left: 44px;
+  top: 0;
+  height: 22px;
+}
+
+.pg-letter,
+.pg-rownum {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  color: #616161;
+  font-size: 12px;
+}
+
+.pg-letter {
+  top: 0;
+  height: 22px;
+  border-right: 1px solid #e0e0e0;
+}
+
+.pg-letter.on,
+.pg-rownum.on {
+  background: #d3eadc;
+  color: #0e5c2f;
+  font-weight: 600;
+}
+
+.pg-letter.on {
+  box-shadow: inset 0 -2px 0 #107c41;
+}
+
+.pg-rownum.on {
+  box-shadow: inset -2px 0 0 #107c41;
+}
+
+.pg-block {
+  position: relative;
+}
+
+.pg-block[hidden] {
+  display: none;
+}
+
+.pg-block.frozen {
+  position: sticky;
+  top: 22px;
+  z-index: 15;
+  background: #ffffff;
+  box-shadow: 0 1px 0 #bdbdbd;
+}
+
+.pg-rowhdr {
+  position: sticky;
+  left: 0;
+  z-index: 12;
+  width: 44px;
+  background: #f5f5f5;
+  border-right: 1px solid #d1d1d1;
+}
+
+.pg-rownum {
+  left: 0;
+  width: 44px;
+  justify-content: flex-end;
+  padding-right: 6px;
+  border-bottom: 1px solid #e0e0e0;
+}
+
+.pg-content,
+.pg-sel-layer,
+.pg-chart-layer,
+.pg-pop-layer {
+  position: absolute;
+  left: 0;
+  top: 0;
+}
+
+.pg-content {
+  z-index: 1;
+}
+
+.pg-sel-layer {
+  z-index: 2;
+  pointer-events: none;
+}
+
+.pg-chart-layer {
+  z-index: 3;
+}
+
+.pg-pop-layer {
+  z-index: 4;
+}
+
+.pg-vline,
+.pg-hline,
+.pg-tline {
+  position: absolute;
+  background: #e1e1e1;
+}
+
+.pg-vline {
+  top: 0;
+  width: 1px;
+}
+
+.pg-hline {
+  height: 1px;
+}
+
+.pg-tline {
+  height: 1px;
+}
+
+.pg-cell {
+  position: absolute;
+  box-sizing: border-box;
+}
+
+.pg-text {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 100%;
+  display: flex;
+  align-items: flex-end;
+  box-sizing: border-box;
+  padding: 0 3px 1px;
+  overflow: hidden;
+  white-space: nowrap;
+  line-height: 1.15;
+  color: #000000;
+}
+
+.pg-text.wrap {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  align-items: flex-end;
+}
+
+.pg-tbox {
+  position: absolute;
+  box-sizing: border-box;
+  border: 1px solid;
+  pointer-events: none;
+}
+
+.pg-filter {
+  position: absolute;
+  width: 16px;
+  height: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #ffffff;
+  border: 1px solid #bdbdbd;
+  border-radius: 2px;
+  pointer-events: none;
+}
+
+.pg-chart {
+  position: absolute;
+  box-sizing: border-box;
+  background: #ffffff;
+  border: 1px solid #d9d9d9;
+  cursor: default;
+  overflow: hidden;
+}
+
+.pg-chart svg {
+  display: block;
+}
+
+.pg-sel {
+  position: absolute;
+  box-sizing: border-box;
+  border: 2px solid #107c41;
+}
+
+.pg-handle {
+  position: absolute;
+  right: -4px;
+  bottom: -4px;
+  width: 6px;
+  height: 6px;
+  background: #107c41;
+  border: 1px solid #ffffff;
+}
+
+.pg-sel-fill {
+  position: absolute;
+  background: rgba(16, 124, 65, 0.1);
+}
+
+.pg-dd-arrow {
+  position: absolute;
+  width: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid #bdbdbd;
+  border-radius: 2px;
+  background: #ffffff;
+  color: #424242;
+  cursor: pointer;
+}
+
+.pg-dd-arrow:hover {
+  background: #eef6f1;
+  border-color: #107c41;
+}
+
+.pg-dd-arrow[hidden],
+.pg-dd-list[hidden] {
+  display: none;
+}
+
+.pg-dd-list {
+  position: absolute;
+  z-index: 30;
+  padding: 3px 0;
+  background: #ffffff;
+  border: 1px solid #c8c8c8;
+  border-radius: 4px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.16);
+  font-size: 13px;
+  max-height: 260px;
+  overflow: auto;
+}
+
+.pg-dd-item {
+  padding: 4px 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.pg-dd-item.hot,
+.pg-dd-item:hover {
+  background: #e8f3ec;
+}
+
+.pg-dd-item.on {
+  font-weight: 600;
+  color: #107c41;
+}
+
+.pg .pg-editor {
+  position: absolute;
+  width: auto;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0 3px 2px;
+  border: 2px solid #107c41;
+  border-radius: 0;
+  outline: none;
+  color: #000000;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
+  cursor: text;
+}
+
+.pg-empty {
+  position: absolute;
+  left: 50%;
+  top: 46%;
+  transform: translate(-50%, -50%);
+  max-width: 420px;
+  padding: 18px 22px;
+  border: 1px dashed #b7d7c4;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.94);
+  color: #4a4a4a;
+  font-size: 14px;
+  line-height: 1.5;
+  text-align: center;
+  pointer-events: none;
+  z-index: 18;
+}
+
+.pg-empty strong {
+  display: block;
+  color: #107c41;
+  margin-bottom: 4px;
+}
+
+.pg-empty[hidden] {
+  display: none;
+}
+
+/* Sheet tabs and status bar */
+
+.pg-tabs {
+  display: flex;
+  align-items: stretch;
+  flex-shrink: 0;
+  height: 34px;
+  padding: 0 8px;
+  gap: 2px;
+  background: #f3f3f3;
+  border-top: 1px solid #e0e0e0;
+  overflow-x: auto;
+  font-family: "Segoe UI", system-ui, sans-serif;
+}
+
+.pg-tabnav {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 0 14px 0 6px;
+  color: #a0a0a0;
+  font-size: 15px;
+}
+
+.pg-tabnav .menu {
+  color: #616161;
+  font-size: 14px;
+}
+
+.pg-tab {
+  border: 0;
+  background: none;
+  padding: 0 12px;
+  font-size: 14px;
+  color: #424242;
+  cursor: pointer;
+  white-space: nowrap;
+  box-shadow: none;
+}
+
+.pg-tab:hover {
+  background: #e8e8e8;
+}
+
+.pg-tab.on {
+  color: #107c41;
+  font-weight: 650;
+  background: #ffffff;
+  box-shadow: inset 0 -3px 0 #107c41;
+}
+
+.pg-statusbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-shrink: 0;
+  height: 24px;
+  padding: 0 14px;
+  background: #f3f3f3;
+  border-top: 1px solid #e6e6e6;
+  color: #424242;
+  font-family: "Segoe UI", system-ui, sans-serif;
+  font-size: 12px;
+}
+
+.pg-statusbar .stats {
+  display: flex;
+  gap: 18px;
+}
+
+@media (max-width: 900px) {
+  body.pg {
+    overflow: auto;
+    height: auto;
+  }
+
+  .pg-main {
+    flex-direction: column;
+  }
+
+  .pg-book {
+    height: 66vh;
+    min-height: 420px;
+    flex: none;
+  }
+
+  .pg-pane {
+    width: 100%;
+    border-left: 0;
+    border-top: 1px solid #e0e0e0;
+  }
+
+  .pg-pane #app {
+    height: auto;
+    min-height: 560px;
+  }
+
+  .pg-note {
+    display: none;
+  }
+}
