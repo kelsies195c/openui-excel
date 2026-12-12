@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { applyFrame, resetSheet } from "../src/office/apply";
+import { applyFrame, coercible, resetSheet } from "../src/office/apply";
 import { NotOwnedError, blockRow, ownedSheets } from "../src/office/registry";
 import { toA1 } from "../src/render/address";
 import { diffOps } from "../src/render/ops";
@@ -276,5 +276,12 @@ describe("fake excel apply", () => {
     await createSession(fake, { intervalMs: 0 }).replay(['root = Text("Hi")\n']);
     expect(fake.snapshot().showGridlines).toBe(true);
     expect(applyFrame).toBeTypeOf("function");
+  });
+});
+
+describe("text Excel would convert", () => {
+  it("keeps signed labels, ISO and month-name dates as text, but not plain words", () => {
+    expect(["+1", "2026-12-14", "Dec 14", "14 Dec", "December 14, 2026", "3/4"].every(coercible)).toBe(true);
+    expect(["Mayor", "Done", "Jan", "Chair"].some(coercible)).toBe(false);
   });
 });

@@ -1,4 +1,4 @@
-import { undeclaredState } from "../src/runtime/session";
+import { fieldWarnings, undeclaredState } from "../src/runtime/session";
 import { readFileSync } from "node:fs";
 import {
   createParser,
@@ -127,5 +127,20 @@ describe("undeclared state", () => {
     expect(query.map((error) => error.statementId)).toEqual(["$data"]);
     const circular = undeclaredState('$p = "All"\nshown = $p == "All" ? shown : @Filter(shown, "product", "==", $p)\nm = Metric("shown", 1)\n');
     expect(circular.map((error) => error.statementId)).toEqual(["shown"]);
+  });
+});
+
+describe("field warnings", () => {
+  const columns = () => ({ address: "Data!A1:E41", headers: ["date", "region", "product", "units", "revenue"] });
+  it("warns about a field the range does not have, through filters and loops", () => {
+    const source = 'data = Query("read_range", { address: "Data!A1:E41" }, { rows: [] })\nshown = @Filter(data.rows, "Region", "==", "West")\nm = Metric("Rev", @Sum(shown.Revenue))\n';
+    expect(fieldWarnings(source, columns)).toEqual([
+      '"Region" is not a column of Data!A1:E41. Columns: date, region, product, units, revenue.',
+      '"Revenue" is not a column of Data!A1:E41. Columns: date, region, product, units, revenue.',
+    ]);
+  });
+  it("does not take a loop variable for a field", () => {
+    const source = 'data = Query("read_range", { address: "Data!A1:E41" }, { rows: [] })\ntop = @Sort(@Each(data.rows, "row", { product: row.product, revenue: row.revenue }), "revenue", "desc")\nt = Table([Col("Product", top.product)])\n';
+    expect(fieldWarnings(source, columns)).toEqual([]);
   });
 });

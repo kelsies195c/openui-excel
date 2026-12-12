@@ -121,7 +121,14 @@ export function coercible(value: string): boolean {
   if (!text) return false;
   if (/^[+\-=@]/.test(text)) return true;
   if (Number.isFinite(Number(text.replace(/[$,%\s]/g, ""))) && /\d/.test(text)) return true;
-  return /^\d{1,4}[/-]\d{1,2}([/-]\d{1,4})?$/.test(text) || /^\d{1,2}:\d{2}/.test(text);
+  const month = "(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\\.?";
+  return (
+    /^\d{1,4}[/-]\d{1,2}([/-]\d{1,4})?$/.test(text) ||
+    /^\d{1,2}:\d{2}/.test(text) ||
+    // "Dec 14", "14 Dec", "December 14, 2026": Excel would make these dates.
+    new RegExp(`^${month}[\\s-]+\\d{1,4}(,?\\s*\\d{2,4})?$`, "i").test(text) ||
+    new RegExp(`^\\d{1,2}[\\s-]+${month}([\\s-]+\\d{2,4})?$`, "i").test(text)
+  );
 }
 
 function writeCell(sheet: ExcelSheet, op: CellOp): void {

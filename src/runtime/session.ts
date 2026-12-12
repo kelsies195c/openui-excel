@@ -699,7 +699,7 @@ export function fieldWarnings(
       for (const head of sources) {
         for (const match of body.matchAll(new RegExp(`\\b${head}\\.([A-Za-z_][\\w]*)`, "g"))) used.add(match[1]);
       }
-      for (const match of body.matchAll(/@(?:Filter|Sort)\(\s*([^,]+),\s*"([^"]+)"/g)) {
+      for (const match of body.matchAll(/@(?:Filter|Sort)\(\s*([^,()]+),\s*"([^"]+)"/g)) {
         if (mentions(match[1]) || sources.some((head) => new RegExp(`\\b${head}\\b`).test(match[1]))) used.add(match[2]);
       }
       for (const match of body.matchAll(/@Each\(\s*([^,]+),\s*"([A-Za-z_]\w*)"/g)) {

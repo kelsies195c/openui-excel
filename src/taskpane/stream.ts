@@ -28,7 +28,8 @@ export function assistantPrompt(message: string, program: string, state: Record<
     `Current values: ${JSON.stringify(state)}`,
     ...data,
     "Answer the person in plain text first: at most three short sentences, no markdown.",
-    "Only if the answer needs the sheet to change, add the changed statements after the text, inside one block that starts with ```openui and ends with ```.",
+    "A question gets an answer and nothing else: do not change the sheet, its values, or any $variable.",
+    "Only when the button asks for a change (add, update, fix, plan), add the changed statements after the text, inside one block that starts with ```openui and ends with ```.",
     "The sheet shows this OpenUI program:",
     program.trim(),
   ].join("\n\n");
