@@ -6,7 +6,7 @@
   "description": "OpenUI Lang renderer that writes native Microsoft Excel objects.",
   "scripts": {
     "dev": "vite",
-    "build": "node scripts/run.mjs scripts/stamp-manifest.ts && vite build",
+    "build": "node scripts/run.mjs scripts/conformance.ts && node scripts/run.mjs scripts/stamp-manifest.ts && vite build",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "conformance": "node scripts/run.mjs scripts/conformance.ts",

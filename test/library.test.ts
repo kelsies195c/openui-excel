@@ -8,6 +8,8 @@ import {
 } from "@openuidev/lang-core";
 import { describe, expect, it } from "vitest";
 import { excelLibrary, excelPromptOptions } from "../src/library/excel";
+import stamp from "../src/generated/conformance.json";
+import { conformanceLabel } from "../src/taskpane/conformance";
 
 const propOrder: Record<string, string[]> = {
   Stack: ["children", "direction"],
@@ -67,5 +69,12 @@ field = Input("name", "Name", $n)
     });
     const committed = readFileSync("src/library/system-prompt.txt", "utf8");
     expect(committed.trimEnd()).toBe(fresh.trimEnd());
+  });
+
+  it("builds the pane footer from the conformance stamp", () => {
+    const total = stamp.passed + stamp.failed;
+    const renderer = stamp.rendererPassed + stamp.rendererFailed;
+    expect(conformanceLabel(stamp)).toBe(`OpenUI 1.0 conformance ${stamp.passed}/${total} · renderer ${stamp.rendererPassed}/${renderer}`);
+    expect(readFileSync("src/taskpane/main.ts", "utf8")).not.toMatch(/conformance \d+\/\d+/);
   });
 });

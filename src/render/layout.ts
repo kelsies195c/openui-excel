@@ -443,7 +443,32 @@ function paintInput(node: El, row: number, col: number, cols: number, ctx: Ctx):
   }
   ctx.ops.push({ kind: "border", row: row + 1, col, rows: 1, cols, color: theme.colors.line });
   rememberBinding(node, row + 1, col, "input", ctx);
-  return 2;
+  const message = ruleMessage(node.props.rules, raw);
+  if (!message) return 2;
+  cell(
+    {
+      kind: "cell",
+      row: row + 2,
+      col,
+      value: message,
+      font: font({ size: theme.size.label, color: theme.colors.bad }),
+    },
+    ctx,
+  );
+  if (cols > 1) ctx.ops.push({ kind: "merge", row: row + 2, col, rows: 1, cols });
+  return 3;
+}
+
+/** The one check the sheet can show under a field. Empty rules leave the input at its normal height. */
+function ruleMessage(rules: unknown, value: unknown): string | null {
+  if (!rules || typeof rules !== "object" || Array.isArray(rules)) return null;
+  const record = rules as { required?: boolean; minLength?: number };
+  const current = value == null ? "" : String(value);
+  if (record.required === true && current.trim() === "") return "Required";
+  if (typeof record.minLength === "number" && current.length < record.minLength) {
+    return `At least ${record.minLength} characters`;
+  }
+  return null;
 }
 
 function paintSelect(node: El, row: number, col: number, cols: number, ctx: Ctx): number {

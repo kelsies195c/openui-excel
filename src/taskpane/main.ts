@@ -3,6 +3,9 @@ import sales from "../../demos/sales.oui?raw";
 import budget from "../../demos/budget.oui?raw";
 import budgetEdit from "../../demos/budget-edit.oui?raw";
 import orders from "../../demos/orders.oui?raw";
+import tour from "../../demos/tour.oui?raw";
+import stamp from "../generated/conformance.json";
+import { conformanceLabel } from "./conformance";
 import prompt from "../library/system-prompt.txt?raw";
 import { officeHost } from "../office/excel";
 import { describeSelection, nextDashboardSheet, writeOrders } from "../office/workbook";
@@ -14,7 +17,7 @@ import { replayGap } from "./replay";
 import { followUpPrompt, healRequest, openExternal, programText, streamChat, type ChatMessage } from "./stream";
 import "./pane.css";
 
-const DEMOS: Record<string, string> = { saas, sales, budget, orders };
+const DEMOS: Record<string, string> = { saas, sales, budget, orders, tour };
 const STORAGE = "openui-excel.settings";
 
 interface Settings {
@@ -57,6 +60,7 @@ function boot(): void {
     ["sales", "Sales"],
     ["budget", "Budget"],
     ["orders", "Your data"],
+    ["tour", "Spec tour"],
   ] as const) {
     const button = document.createElement("button");
     button.type = "button";
@@ -116,7 +120,10 @@ function boot(): void {
   stream.id = "stream";
   stream.setAttribute("aria-label", "OpenUI program");
 
-  app.append(header, demos, ask, draw, details, status, stream);
+  const footer = document.createElement("footer");
+  footer.textContent = conformanceLabel(stamp);
+
+  app.append(header, demos, ask, draw, details, status, stream, footer);
 }
 
 function field(name: string, value: string, type: string): { label: HTMLLabelElement; input: HTMLInputElement } {
@@ -169,6 +176,13 @@ function setBusy(value: boolean): void {
   app.querySelectorAll("button").forEach((button) => {
     button.disabled = value;
   });
+}
+
+function sheetStatus(live: Session, seconds: string, hint: string): string {
+  const problems = live.errors().filter((error) => error.severity !== "warning");
+  const detail = problems.map((error) => error.message || error.statementId || "error").join("; ");
+  const base = `On the sheet in ${seconds} s, ${frames.length} frames.`;
+  return detail ? `${base} ${detail}` : `${base} ${hint}`;
 }
 
 function writeStream(text: string, changed: string[] = []): void {
@@ -254,7 +268,7 @@ async function play(name: string): Promise<void> {
     }
     await live.idle();
     const seconds = ((Date.now() - started) / 1000).toFixed(1);
-    setStatus(`On the sheet in ${seconds} s, ${frames.length} frames. Edit an input or pick from a dropdown.`);
+    setStatus(sheetStatus(live, seconds, "Edit an input or pick from a dropdown."));
     window.openuiRun = { demo: name, ms: Date.now() - started, frames };
   } catch (error) {
     const message = describeError(error);

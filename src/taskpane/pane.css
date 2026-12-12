@@ -136,6 +136,11 @@ summary {
   color: #b42318;
 }
 
+footer {
+  color: #5e6a78;
+  font-size: 12px;
+}
+
 #stream .changed {
   background: #e7f0ef;
 }

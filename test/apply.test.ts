@@ -110,6 +110,26 @@ describe("fake excel apply", () => {
     expect(diffOps([], []).added).toEqual([]);
   });
 
+  it("renders the spec tour and drops the broken statement", async () => {
+    const fake = createFakeExcel();
+    const session = createSession(fake, { intervalMs: 0 });
+    await session.replay(JSON.parse(readFileSync("demos/tour.oui", "utf8")) as string[]);
+    await session.idle();
+    const sheet = fake.snapshot();
+    const texts = sheet.cells.map((cell) => cell.text);
+    for (const text of ["Spec tour", "Every standard component", "Open", "Closed", "Draft", "Samples", "Column one", "A card", "Required", "Option A", "Ada", "idle"]) {
+      expect(texts, text).toContain(text);
+    }
+    expect(texts).not.toContain("nope");
+    expect(sheet.tables).toHaveLength(1);
+    expect(sheet.charts.map((chart) => chart.type).sort()).toEqual(
+      ["Area", "BarClustered", "ColumnClustered", "Doughnut", "Line", "Pie"].sort(),
+    );
+    const problems = session.errors().filter((error) => error.severity !== "warning");
+    expect(problems.length).toBeGreaterThan(0);
+    expect(problems.some((error) => /widget|unknown/i.test(`${error.message} ${error.statementId}`))).toBe(true);
+  });
+
   it("plots the sales demo from query defaults", async () => {
     const fake = createFakeExcel();
     const chunks = JSON.parse(readFileSync("demos/sales.oui", "utf8")) as string[];

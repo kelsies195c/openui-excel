@@ -2,7 +2,8 @@
  * OpenUI 1.0 conformance. Comparison rules: spec/fixtures/1.0/README.md.
  * Prints pass/fail per area. Exits 1 when a case fails.
  */
-import { readdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import {
@@ -265,4 +266,10 @@ for (const area of areas()) {
 
 console.log(`total: ${passed} pass, ${failed} fail`);
 console.log(`renderer: ${rendererPass} pass, ${rendererFail} fail`);
+const stampPath = resolve("src/generated/conformance.json");
+mkdirSync(dirname(stampPath), { recursive: true });
+writeFileSync(
+  stampPath,
+  `${JSON.stringify({ passed, failed, rendererPassed: rendererPass, rendererFailed: rendererFail }, null, 2)}\n`,
+);
 if (failed || rendererFail) process.exit(1);
