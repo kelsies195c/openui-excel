@@ -1,0 +1,1 @@
+#O365_MainLink_Me, #meInitialsButton, [id^="mectrl"], [id*="MainLink_Me"], [aria-label^="Account manager"], #O365_HeaderRightRegion, .fai-DAB__dabBar, #CopilotDAB { visibility: hidden !important; }
