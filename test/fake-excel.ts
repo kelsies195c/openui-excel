@@ -1,5 +1,6 @@
 import type { ExcelChart, ExcelContext, ExcelHost, ExcelRange, ExcelSheet, ExcelTable } from "../src/office/types";
 import type { CellSnapshot, ChartSnapshot, SheetSnapshot } from "../src/render/snapshot";
+import { toA1 } from "../src/render/address";
 
 export type { CellSnapshot, ChartSnapshot, SheetSnapshot };
 
@@ -43,6 +44,7 @@ interface SheetData {
   charts: ChartData[];
   selection: Array<(address: string) => void>;
   changed: Array<(address: string, value: unknown) => void>;
+  selected: string;
 }
 
 export interface FakeExcel extends ExcelHost {
@@ -50,6 +52,7 @@ export interface FakeExcel extends ExcelHost {
   active: string;
   snapshot(name?: string): SheetSnapshot;
   value(sheet: string, row: number, col: number): string | number | boolean | null | undefined;
+  readonly selection: string;
   triggerSelection(address: string): void;
   triggerChanged(address: string, value: unknown): void;
 }
@@ -93,6 +96,7 @@ export function createFakeExcel(options?: { excelApi18?: boolean }): FakeExcel {
         charts: [],
         selection: [],
         changed: [],
+        selected: "A1",
       };
       sheets.set(name, sheet);
     }
@@ -194,8 +198,13 @@ export function createFakeExcel(options?: { excelApi18?: boolean }): FakeExcel {
     run: async (batch) => batch(createContext()),
     snapshot: (name = active) => snap(ensure(name)),
     value: (name, row, col) => sheets.get(name)?.cells.get(`${row},${col}`)?.value,
+    get selection() {
+      return ensure(active).selected;
+    },
     triggerSelection(address: string) {
-      for (const handler of ensure(active).selection) handler(address);
+      const sheet = ensure(active);
+      sheet.selected = address;
+      for (const handler of sheet.selection) handler(address);
     },
     triggerChanged(address: string, value: unknown) {
       const parsed = /^([A-Z]+)(\d+)$/.exec(address.replace(/.*!/, ""));
@@ -344,8 +353,30 @@ function range(
         }
       });
     },
+    load(properties: string) {
+      ctx.queue(() => {
+        if (!data || !properties.includes("values")) return;
+        const matrix: (string | number | boolean | null)[][] = [];
+        for (let r = 0; r < rowCount; r++) {
+          matrix[r] = [];
+          for (let c = 0; c < colCount; c++) matrix[r][c] = take(data, row + r, col + c).value;
+        }
+        loaded = matrix;
+      });
+    },
+    select() {
+      ctx.queue(() => {
+        if (!data) return;
+        data.selected = toA1(row, col);
+        for (const handler of data.selection) handler(data.selected);
+      });
+    },
   };
+  let loaded: (string | number | boolean | null)[][] = [];
   Object.defineProperty(api, "values", {
+    get() {
+      return loaded;
+    },
     set(matrix: (string | number | boolean | null)[][]) {
       ctx.queue(() => {
         if (!data) return;
@@ -354,6 +385,7 @@ function range(
             take(data, row + r, col + c).value = value;
           });
         });
+        loaded = matrix;
       });
     },
   });

@@ -1,0 +1,91 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { toA1 } from "../src/render/address";
+import type { CellSnapshot } from "../src/render/snapshot";
+import { PARK, createSession } from "../src/runtime/session";
+import { readRange } from "../src/runtime/tools";
+import { createFakeExcel } from "./fake-excel";
+
+function cell(cells: CellSnapshot[], text: string): CellSnapshot {
+  const found = cells.find((item) => item.text === text);
+  if (!found) throw new Error(`missing cell ${text}`);
+  return found;
+}
+
+describe("bindings, buttons, and tools", () => {
+  it("writes a live formula for runway and updates it when spend changes", async () => {
+    const fake = createFakeExcel();
+    const session = createSession(fake, { intervalMs: 0 });
+    const chunks = JSON.parse(readFileSync("demos/budget.oui", "utf8")) as string[];
+    await session.replay(chunks);
+
+    const spend = cell(fake.snapshot().cells, "42000");
+    const runway = cell(fake.snapshot().cells, "12");
+    expect(runway.formula).toContain(toA1(spend.row, spend.col));
+    expect(fake.snapshot("_openui_data").cells.some((item) => item.formula?.includes("Sheet1!"))).toBe(true);
+
+    fake.triggerChanged(toA1(spend.row, spend.col), 50000);
+    await session.idle();
+    expect(fake.snapshot().cells.some((item) => item.text === "10.08")).toBe(true);
+    expect(fake.value("Notes", 0, 0)).toBeUndefined();
+  });
+
+  it("runs a button action from the selection and then leaves the cell", async () => {
+    const fake = createFakeExcel();
+    const session = createSession(fake, { intervalMs: 0 });
+    await session.replay([
+      '$flag = 0\nroot = Sheet("S", [go, flag])\ngo = Button("Go", @Set($flag, 1))\nflag = Metric("Flag", $flag)\n',
+    ]);
+    const go = cell(fake.snapshot().cells, "Go");
+    fake.triggerSelection(toA1(go.row, go.col));
+    await session.idle();
+    expect(cell(fake.snapshot().cells, "1").text).toBe("1");
+    expect(fake.selection).toBe(PARK);
+
+    const opened: string[] = [];
+    const other = createFakeExcel();
+    const listening = createSession(other, {
+      intervalMs: 0,
+      onAction: (event) => {
+        if (event.type === "open_url") opened.push(String(event.params.url));
+      },
+    });
+    await listening.replay(['root = Sheet("S", [go])\ngo = Button("Open", @OpenUrl("https://example.com"))\n']);
+    const open = cell(other.snapshot().cells, "Open");
+    other.triggerSelection(toA1(open.row, open.col));
+    await listening.idle();
+    expect(opened).toEqual(["https://example.com"]);
+  });
+
+  it("filters the sales table when the select changes and reads a workbook range", async () => {
+    const fake = createFakeExcel();
+    await fake.run(async (context) => {
+      const notes = context.workbook.worksheets.add("Notes");
+      notes.getRangeByIndexes(0, 0, 1, 1).values = [["kept"]];
+      await context.sync();
+    });
+    const session = createSession(fake, { intervalMs: 0 });
+    const chunks = JSON.parse(readFileSync("demos/sales.oui", "utf8")) as string[];
+    await session.replay(chunks);
+    await session.idle();
+    const region = cell(fake.snapshot().cells, "All regions");
+    fake.triggerChanged(toA1(region.row, region.col), "West");
+    await session.idle();
+    const texts = fake.snapshot().cells.map((item) => item.text);
+    expect(texts).toContain("Ada");
+    expect(texts).toContain("42000");
+    expect(texts).not.toContain("Cio");
+    expect(fake.value("Notes", 0, 0)).toBe("kept");
+
+    expect(await readRange(fake, "Notes!A1")).toEqual({ address: "Notes!A1", values: [["kept"]] });
+
+    const queried = createSession(fake, { intervalMs: 0 });
+    await queried.replay([
+      'root = Sheet("R", [label])\n',
+      'data = Query("read_range", { address: "Notes!A1" }, { address: "pending", values: [] })\n',
+      "label = Text(data.address)\n",
+    ]);
+    await queried.idle();
+    expect(fake.snapshot().cells.some((item) => item.text === "Notes!A1")).toBe(true);
+  });
+});

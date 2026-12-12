@@ -182,7 +182,11 @@ export function diffOps(prev: Op[], next: Op[]): OpDiff {
   for (const [key, op] of before) {
     const nextOp = after.get(key);
     if (!nextOp) removed.push(op);
-    else if (JSON.stringify(op) !== JSON.stringify(nextOp)) updated.push(nextOp);
+    else if (JSON.stringify(op) !== JSON.stringify(nextOp)) {
+      updated.push(nextOp);
+      // The previous rectangle can be taller than the replacement. Drop it so leftover rows go away.
+      if (op.kind === "table") removed.push(op);
+    }
   }
   for (const [key, op] of after) {
     if (!before.has(key)) added.push(op);

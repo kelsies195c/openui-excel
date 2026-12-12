@@ -1,5 +1,6 @@
 import type { ChartOp, Op, OpDiff, TableOp } from "../render/ops";
 import type { RenderResult } from "../render/ops";
+import { qualifyFormula } from "../render/formula";
 import type { ExcelContext, ExcelHost, ExcelRange, ExcelSheet } from "./types";
 
 const DATA_SHEET = "_openui_data";
@@ -26,6 +27,7 @@ function drop(sheet: ExcelSheet, op: Op): void {
       rangeOf(sheet, op.row, op.col, op.rows, op.cols).unmerge();
       break;
     case "table":
+      rangeOf(sheet, op.row, op.col, 1 + op.rows.length + (op.totals ? 1 : 0), Math.max(op.headers.length, 1)).clear();
       sheet.tables.getItem(op.name).delete();
       break;
     case "chart":
@@ -41,8 +43,8 @@ function drop(sheet: ExcelSheet, op: Op): void {
 
 function writeCell(sheet: ExcelSheet, op: Extract<Op, { kind: "cell" }>): void {
   const range = rangeOf(sheet, op.row, op.col);
+  range.values = [[op.value ?? ""]];
   if (op.formula) range.formulas = [[`=${op.formula.startsWith("=") ? op.formula.slice(1) : op.formula}`]];
-  else range.values = [[op.value ?? ""]];
   if (op.numFmt) range.numberFormat = [[op.numFmt]];
   if (op.fill) range.format.fill.color = op.fill;
   if (op.font) {
@@ -96,9 +98,11 @@ export async function applyFrame(
   diff: OpDiff,
   frame: RenderResult,
   sheetName?: string,
+  bind?: (sheet: ExcelSheet) => void,
 ): Promise<void> {
   await host.run(async (context) => {
     const sheet = await targetSheet(context, sheetName);
+    bind?.(sheet);
     if (host.supports("ExcelApi", "1.8")) {
       const grid = frame.ops.find((op) => op.kind === "gridlines");
       if (grid?.kind === "gridlines" && grid.hide) sheet.showGridlines = false;
@@ -136,6 +140,13 @@ export async function applyFrame(
         const matrix = chartMatrix(chart);
         const source = rangeOf(data, 0, col, matrix.length, matrix[0]?.length ?? 1);
         source.values = matrix;
+        chart.series.forEach((series, seriesIndex) => {
+          series.formulas?.forEach((formula, rowIndex) => {
+            if (!formula) return;
+            const book = sheet.name || sheetName || "Sheet1";
+            rangeOf(data, rowIndex + 1, col + 1 + seriesIndex).formulas = [[`=${qualifyFormula(formula, book)}`]];
+          });
+        });
         const drawn = sheet.charts.add(CHART_TYPE[chart.chartType], source, "Columns");
         drawn.name = chart.id;
         drawn.title.text = chart.title;

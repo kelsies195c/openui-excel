@@ -46,9 +46,11 @@ export interface ExcelRange {
     };
   };
   dataValidation: { rule: { list?: { inCellDropDown: boolean; source: string } } | null };
+  load(properties: string): void;
   merge(): void;
   unmerge(): void;
   clear(): void;
+  select(): void;
 }
 
 export interface ExcelTable {

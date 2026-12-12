@@ -1,0 +1,64 @@
+import { ToolNotFoundError, type ToolProvider } from "@openuidev/lang-core";
+import type { ExcelHost } from "../office/types";
+import { parseAddress } from "../render/address";
+
+const SALES = [
+  { region: "West", rep: "Ada", amount: 42000 },
+  { region: "West", rep: "Ben", amount: 31000 },
+  { region: "East", rep: "Cio", amount: 28000 },
+  { region: "North", rep: "Dia", amount: 19000 },
+];
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun"];
+const MRR = [72000, 75400, 78100, 80300, 82100, 84200];
+
+export const demoTools: Record<string, (args: Record<string, unknown>) => Promise<unknown>> = {
+  async sales(args) {
+    const region = String(args.region ?? "All");
+    const rows = region === "All" ? SALES : SALES.filter((row) => row.region === region);
+    return { rows };
+  },
+  async metrics(args) {
+    const period = String(args.period ?? "30d");
+    const scale = period === "90d" ? 0.9 : 1;
+    return {
+      period,
+      mrr: Math.round(84200 * scale),
+      months: MONTHS.map((month, index) => ({ month, mrr: Math.round(MRR[index] * scale) })),
+    };
+  },
+  async save_budget(args) {
+    return { ok: true, headcount: args.headcount ?? null, spend: args.spend ?? null, cash: args.cash ?? null };
+  },
+};
+
+export function createTools(host: ExcelHost): ToolProvider {
+  return {
+    async callTool(toolName, args) {
+      if (toolName === "read_range") return readRange(host, String(args.address ?? ""));
+      const tool = demoTools[toolName];
+      if (!tool) throw new ToolNotFoundError(toolName, [...Object.keys(demoTools), "read_range"]);
+      return tool(args);
+    },
+  };
+}
+
+export async function readRange(host: ExcelHost, address: string): Promise<{ address: string; values: unknown[][] }> {
+  const parsed = parseAddress(address);
+  if (!parsed) return { address, values: [] };
+  const values = await host.run(async (context) => {
+    const sheet = parsed.sheet
+      ? context.workbook.worksheets.getItemOrNullObject(parsed.sheet)
+      : context.workbook.worksheets.getActiveWorksheet();
+    if (parsed.sheet) {
+      sheet.load("isNullObject");
+      await context.sync();
+      if (sheet.isNullObject) return [] as unknown[][];
+    }
+    const range = sheet.getRangeByIndexes(parsed.row, parsed.col, parsed.rows, parsed.cols);
+    range.load("values");
+    await context.sync();
+    return range.values as unknown[][];
+  });
+  return { address, values };
+}
