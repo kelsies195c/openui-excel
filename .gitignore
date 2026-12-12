@@ -4,3 +4,5 @@ dist/
 *.pem
 *.key
 .DS_Store
+*.tsbuildinfo
+.vite/

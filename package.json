@@ -1,0 +1,27 @@
+{
+  "name": "openui-excel",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "OpenUI Lang renderer that writes native Microsoft Excel objects.",
+  "scripts": {
+    "dev": "vite",
+    "build": "node scripts/run.mjs scripts/stamp-manifest.ts && vite build",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "conformance": "node scripts/run.mjs scripts/conformance.ts",
+    "preview": "node scripts/run.mjs scripts/preview.ts",
+    "prompt": "node scripts/run.mjs scripts/generate-prompt.ts"
+  },
+  "dependencies": {
+    "@openuidev/lang-core": "1.3.0",
+    "zod": "4.4.3"
+  },
+  "devDependencies": {
+    "@types/node": "^24.10.1",
+    "@types/office-js": "^1.0.557",
+    "typescript": "^5.9.3",
+    "vite": "^7.2.7",
+    "vitest": "^4.0.15"
+  }
+}
