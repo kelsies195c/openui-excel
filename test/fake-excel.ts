@@ -365,7 +365,17 @@ const rangeSheet = new WeakMap<object, SheetData>();
 interface Batch {
   deleted: boolean;
   added: Set<object>;
+  /** Charts whose type this batch changed, with the type they had when the batch started. */
+  retyped?: Map<object, string>;
 }
+
+/** Excel on the web: a pie or doughnut has no axes, and a type change counts only once it has synced. */
+const NO_AXES = new Set(["Pie", "Doughnut"]);
+/**
+ * Excel on the web refuses ChartAxis.minimum on a bar chart that was a pie or a doughnut, even after
+ * a sync, unless it became another chart with axes (a column chart) in between.
+ */
+const stuckAxes = new WeakSet<object>();
 
 type Queue = { queue(job: () => void): void; batch?: Batch };
 
@@ -829,11 +839,18 @@ function addChart(
   return chartApi(ctx, () => chart);
 }
 
-function chartApi(ctx: { queue(job: () => void): void }, find: () => ChartData | null): ExcelChart {
+function chartApi(ctx: Queue, find: () => ChartData | null): ExcelChart {
   const later = (job: (chart: ChartData) => void) =>
     ctx.queue(() => {
       const chart = find();
       if (!chart) throw new Error("ItemNotFound: chart");
+      job(chart);
+    });
+  const axis = (property: string, job: (chart: ChartData) => void) =>
+    later((chart) => {
+      const type = ctx.batch?.retyped?.get(chart) ?? chart.type;
+      if (NO_AXES.has(type)) throw new Error(`InvalidOperation: ChartAxis.${property} on a ${type} chart`);
+      if (property === "minimum" && stuckAxes.has(chart)) throw new Error("InvalidOperation: ChartAxis.minimum");
       job(chart);
     });
   return {
@@ -847,6 +864,15 @@ function chartApi(ctx: { queue(job: () => void): void }, find: () => ChartData |
     },
     set chartType(value: string) {
       later((chart) => {
+        const batch = ctx.batch;
+        if (batch) {
+          batch.retyped ??= new Map();
+          if (!batch.retyped.has(chart)) batch.retyped.set(chart, chart.type);
+        }
+        if (NO_AXES.has(chart.type) && value === "BarClustered") stuckAxes.add(chart);
+        else if (!NO_AXES.has(value)) stuckAxes.delete(chart);
+        // A new type starts with automatic axes, as Excel reads them back.
+        if (value !== chart.type) delete chart.minimum;
         chart.type = value;
       });
     },
@@ -859,10 +885,14 @@ function chartApi(ctx: { queue(job: () => void): void }, find: () => ChartData |
     },
     legend: { visible: true },
     axes: {
-      categoryAxis: { tickLabelPosition: "NextToAxis" },
+      categoryAxis: {
+        set tickLabelPosition(_value: string) {
+          axis("tickLabelPosition", () => {});
+        },
+      },
       valueAxis: {
         set minimum(value: number) {
-          later((chart) => {
+          axis("minimum", (chart) => {
             chart.minimum = value;
           });
         },

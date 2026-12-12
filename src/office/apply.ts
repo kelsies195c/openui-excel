@@ -291,12 +291,21 @@ function writeChartData(data: ExcelSheet, op: ChartOp, band: number, target: Dra
   return source;
 }
 
-function placeChart(sheet: ExcelSheet, op: ChartOp, chart: ReturnType<ExcelSheet["charts"]["getItem"]>): void {
+type Chart = ReturnType<ExcelSheet["charts"]["getItem"]>;
+
+/** Pie and doughnut charts have no axes. Excel refuses an axis property on them. */
+function hasAxes(type: ChartOp["chartType"]): boolean {
+  return type !== "pie" && type !== "donut";
+}
+
+function placeChart(sheet: ExcelSheet, op: ChartOp, chart: Chart): void {
   chart.title.text = op.title;
   chart.setPosition(rangeOf(sheet, op.row, op.col), rangeOf(sheet, op.row + op.rows - 1, op.col + op.cols - 1));
-  const round = op.chartType === "pie" || op.chartType === "donut";
-  chart.legend.visible = op.series.length > 1 || round;
-  if (round) return;
+  chart.legend.visible = op.series.length > 1 || !hasAxes(op.chartType);
+}
+
+function styleAxes(op: ChartOp, chart: Chart): void {
+  if (!hasAxes(op.chartType)) return;
   // Keep the category labels at the bottom when a series goes below zero.
   chart.axes.categoryAxis.tickLabelPosition = "Low";
   const values = op.series.flatMap((series) => series.values);
@@ -304,7 +313,7 @@ function placeChart(sheet: ExcelSheet, op: ChartOp, chart: ReturnType<ExcelSheet
 }
 
 /** Series colors only stick after the chart exists, so this runs in a second sync. */
-function colorChart(chart: ReturnType<ExcelSheet["charts"]["getItem"]>, op: ChartOp): void {
+function colorChart(chart: Chart, op: ChartOp): void {
   const palette = theme.colors.series;
   if (op.chartType === "pie" || op.chartType === "donut") {
     // One series, one color per slice.
@@ -402,11 +411,13 @@ export async function applyFrame(
     }
 
     const data = context.workbook.worksheets.getItem(DATA_SHEET);
+    const restyled: { op: ChartOp; hop: boolean }[] = [];
     if (writing.some((op) => op.kind === "chart")) {
       // Every chart keeps the band of its position in the frame, inside this sheet's block.
       // Rewrite all bands when one changes, so a chart that moved band still points at its own numbers.
       const fresh = new Set(diff.added.filter((op) => op.kind === "chart").map((op) => opId(op)));
       const changed = new Set(diff.updated.filter((op) => op.kind === "chart").map((op) => opId(op)));
+      const retyped = diff.retyped ?? {};
       const charts = frame.ops.filter((op): op is ChartOp => op.kind === "chart").slice(0, CHART_BANDS);
       charts.forEach((op, band) => {
         const source = writeChartData(data, op, band, target);
@@ -414,12 +425,20 @@ export async function applyFrame(
           const chart = sheet.charts.add(CHART_TYPE[op.chartType], source, "Columns");
           chart.name = chartName(op);
           placeChart(sheet, op, chart);
+          styleAxes(op, chart);
         } else {
           const chart = sheet.charts.getItem(chartName(op));
           chart.setData(source, "Columns");
-          if (changed.has(op.id)) {
-            chart.chartType = CHART_TYPE[op.chartType];
+          const previous = retyped[op.id];
+          if (previous) {
+            // A pie or donut turned into a chart with axes goes through a column chart first (below).
+            const hop = hasAxes(op.chartType) && !hasAxes(previous);
+            chart.chartType = hop ? CHART_TYPE.column : CHART_TYPE[op.chartType];
             placeChart(sheet, op, chart);
+            restyled.push({ op, hop });
+          } else if (changed.has(op.id)) {
+            placeChart(sheet, op, chart);
+            styleAxes(op, chart);
           }
         }
       });
@@ -427,6 +446,24 @@ export async function applyFrame(
     data.getRangeByIndexes(target.slot, 1, 1, 2).values = [[sheetName, frame.region.rows]];
     if (host.supports("ExcelApi", "1.2")) sheet.freezePanes.freezeRows(1);
     await context.sync();
+
+    // A chart that changed type gets its axes only after the change has synced, and only when the
+    // new type has axes. Excel on the web refuses ChartAxis.minimum on a bar that was a pie or a
+    // donut a moment ago, even after a sync, unless it went through a column chart on the way.
+    const hops = restyled.filter((item) => item.hop && item.op.chartType !== "column");
+    if (hops.length > 0) {
+      for (const { op } of hops) sheet.charts.getItem(chartName(op)).chartType = CHART_TYPE[op.chartType];
+      await context.sync();
+    }
+    const axed = restyled.filter((item) => hasAxes(item.op.chartType));
+    if (axed.length > 0) {
+      for (const { op } of axed) styleAxes(op, sheet.charts.getItem(chartName(op)));
+      try {
+        await context.sync();
+      } catch {
+        // Like colors, axes are cosmetic. A chart Excel will not restyle keeps its own axes.
+      }
+    }
 
     const charts = writing.filter((op): op is ChartOp => op.kind === "chart");
     if (charts.length > 0) {

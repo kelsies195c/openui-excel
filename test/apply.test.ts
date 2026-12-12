@@ -9,6 +9,36 @@ import type { ExcelHost } from "../src/office/types";
 import { createFakeExcel } from "./fake-excel";
 
 describe("fake excel apply", () => {
+  it("changes a chart's type in place, setting axes only on types that have them", async () => {
+    const fake = createFakeExcel();
+    const recovered: string[] = [];
+    const session = createSession(fake, { intervalMs: 0, onRecovered: (message) => recovered.push(message) });
+    const chart = (type: string) => `c = Chart("${type}", "Sales", ["W", "E", "N"], [{ name: "Sales", values: [3, 5, 2] }])\n`;
+    await session.replay([`root = Sheet("S", [c])\n${chart("bar")}`]);
+    const steps = [
+      ["donut", "Doughnut"],
+      ["bar", "BarClustered"],
+      ["pie", "Pie"],
+      ["line", "Line"],
+      ["pie", "Pie"],
+      ["area", "Area"],
+      ["bar", "BarClustered"],
+      ["area", "Area"],
+    ];
+    for (const [type, excel] of steps) {
+      const before = fake.syncCount;
+      await session.applyPatch(chart(type));
+      const charts = fake.snapshot().charts;
+      expect(recovered).toEqual([]);
+      expect(charts.map((item) => item.type)).toEqual([excel]);
+      expect([...(charts[0]?.series[0]?.values ?? [])].sort()).toEqual([2, 3, 5]);
+      if (excel !== "Pie" && excel !== "Doughnut") expect(charts[0]?.minimum).toBe(0);
+      // In place, no redraw: the chart update, the hop from a round chart through a column chart,
+      // its axes once the new type has synced, the colors, and the saved program.
+      expect(fake.syncCount - before).toBeLessThanOrEqual(5);
+    }
+  });
+
   it("writes cells, a table, a chart, and hides gridlines in one or two syncs", async () => {
     const fake = createFakeExcel();
     const notes = "keep this sheet";

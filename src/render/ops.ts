@@ -161,6 +161,8 @@ export interface OpDiff {
   removed: Op[];
   added: Op[];
   updated: Op[];
+  /** Updated charts whose type changed, such as a donut that became a bar, with the type they had. */
+  retyped?: Record<string, ChartOp["chartType"]>;
 }
 
 export function opKey(op: Op): string {
@@ -198,11 +200,13 @@ export function diffOps(prev: Op[], next: Op[]): OpDiff {
   const removed: Op[] = [];
   const added: Op[] = [];
   const updated: Op[] = [];
+  const retyped: Record<string, ChartOp["chartType"]> = {};
   for (const [key, op] of before) {
     const nextOp = after.get(key);
     if (!nextOp) removed.push(op);
     else if (JSON.stringify(op) !== JSON.stringify(nextOp)) {
       updated.push(nextOp);
+      if (op.kind === "chart" && nextOp.kind === "chart" && op.chartType !== nextOp.chartType) retyped[op.id] = op.chartType;
       // The previous rectangle can be taller than the replacement. Drop it so leftover rows go away.
       if (op.kind === "table") removed.push(op);
       // A cell that loses its fill (a placeholder that became a metric) must lose the color too,
@@ -217,7 +221,7 @@ export function diffOps(prev: Op[], next: Op[]): OpDiff {
   for (const [key, op] of after) {
     if (!before.has(key)) added.push(op);
   }
-  return { removed, added, updated };
+  return Object.keys(retyped).length ? { removed, added, updated, retyped } : { removed, added, updated };
 }
 
 /** Cells claimed by two different owners. Merges share an owner with their anchor cell. */
