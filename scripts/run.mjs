@@ -1,14 +1,16 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 
-// Bundle a TS script with the esbuild we already have, then run it. No extra runner.
+// Bundle a TS script with the esbuild we already have, then run it. The bundle
+// stays inside the repo so Node can resolve node_modules. No extra runner.
 const entry = resolve(process.argv[2] ?? "");
 const args = process.argv.slice(3);
-const dir = mkdtempSync(join(tmpdir(), "openui-excel-"));
+const dir = resolve(".cache");
+mkdirSync(dir, { recursive: true });
 const outfile = join(dir, "run.mjs");
 const esbuild = resolve("node_modules/esbuild/bin/esbuild");
+const root = resolve(".");
 
 const built = spawnSync(
   esbuild,
@@ -21,7 +23,7 @@ const built = spawnSync(
     `--outfile=${outfile}`,
     "--log-level=warning",
   ],
-  { stdio: "inherit" },
+  { stdio: "inherit", cwd: root },
 );
 if (built.status !== 0) process.exit(built.status ?? 1);
 
