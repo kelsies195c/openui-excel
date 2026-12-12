@@ -4,6 +4,8 @@ import { toA1 } from "../src/render/address";
 import type { CellSnapshot } from "../src/render/snapshot";
 import { PARK, createSession } from "../src/runtime/session";
 import { readRange } from "../src/runtime/tools";
+import { writeOrders } from "../src/office/workbook";
+import { orderRows } from "../src/runtime/orders";
 import { createFakeExcel } from "./fake-excel";
 
 function cell(cells: CellSnapshot[], text: string): CellSnapshot {
@@ -184,6 +186,96 @@ describe("bindings, buttons, and tools", () => {
     fake.triggerChanged(toA1(head.row, head.col), 10);
     await again.idle();
     expect(fake.snapshot().cells.some((item) => item.text === "65000")).toBe(true);
+  });
+});
+
+describe("inline controls", () => {
+  const dashboard = [
+    'root = Sheet("Sales", [filters, kpis, table])\n',
+    'data = Query("read_range", { address: "Data!A1:E41" }, { rows: [] })\n',
+    '$region = "All"\n$product = "All"\n',
+    'filters = Stack([Select("Region", [SelectItem("All", "All regions"), SelectItem("West", "West"), SelectItem("East", "East"), SelectItem("North", "North"), SelectItem("South", "South")], $region), Select("Product", [SelectItem("All", "All products"), SelectItem("Desk", "Desk"), SelectItem("Chair", "Chair"), SelectItem("Lamp", "Lamp"), SelectItem("Shelf", "Shelf")], $product)], "row")\n',
+    'byRegion = $region == "All" ? data.rows : @Filter(data.rows, "region", "==", $region)\n',
+    'shown = $product == "All" ? byRegion : @Filter(byRegion, "product", "==", $product)\n',
+    'kpis = Stack([Metric("Revenue", @Sum(shown.revenue)), Metric("Orders", @Count(shown))], "row")\n',
+    'table = Table([Col("Region", shown.region), Col("Product", shown.product), Col("Revenue", shown.revenue)])\n',
+  ];
+
+  async function drawDashboard() {
+    const fake = createFakeExcel();
+    await writeOrders(fake);
+    const session = createSession(fake, { intervalMs: 0, sourceDebounceMs: 0 });
+    await session.replay(dashboard);
+    await session.idle();
+    return { fake, session };
+  }
+
+  function expected(region: string, product = "All") {
+    const rows = orderRows().filter((row) => (region === "All" || row[1] === region) && (product === "All" || row[2] === product));
+    return { revenue: rows.reduce((sum, row) => sum + Number(row[4]), 0), orders: rows.length };
+  }
+
+  function metric(fake: ReturnType<typeof createFakeExcel>, label: string): string {
+    const head = cell(fake.snapshot().cells, label);
+    return fake.snapshot().cells.find((item) => item.row === head.row + 1 && item.col === head.col)?.text ?? "";
+  }
+
+  it("filters the metrics and the table from a Select written inside a Stack", async () => {
+    const { fake, session } = await drawDashboard();
+    const all = expected("All");
+    expect(metric(fake, "Revenue")).toBe(String(all.revenue));
+
+    const region = cell(fake.snapshot().cells, "All regions");
+    fake.triggerChanged(toA1(region.row, region.col), "West");
+    await session.idle();
+    const west = expected("West");
+    expect(west.orders).toBeLessThan(all.orders);
+    expect(metric(fake, "Revenue")).toBe(String(west.revenue));
+    expect(metric(fake, "Orders")).toBe(String(west.orders));
+    expect(fake.snapshot().tables[0]?.rows).toBe(1 + west.orders + 1);
+    const regions = fake.snapshot().cells.filter((item) => item.col === 0 && item.row > region.row + 3).map((item) => item.text);
+    expect(regions).toContain("West");
+    expect(regions).not.toContain("East");
+
+    const product = cell(fake.snapshot().cells, "All products");
+    fake.triggerChanged(toA1(product.row, product.col), "Desk");
+    await session.idle();
+    expect(metric(fake, "Revenue")).toBe(String(expected("West", "Desk").revenue));
+  });
+
+  it("keeps the inline Select bound after a follow-up patch to its parent", async () => {
+    const { fake, session } = await drawDashboard();
+    await session.applyPatch(
+      'filters = Stack([Select("Region", [SelectItem("All", "All regions"), SelectItem("West", "West"), SelectItem("East", "East"), SelectItem("North", "North"), SelectItem("South", "South")], $region), Select("Product", [SelectItem("All", "All products"), SelectItem("Desk", "Desk"), SelectItem("Chair", "Chair"), SelectItem("Lamp", "Lamp"), SelectItem("Shelf", "Shelf")], $product), Text("Pick a region")], "row")\n',
+    );
+    expect(fake.snapshot().cells.some((item) => item.text === "Pick a region")).toBe(true);
+    const region = cell(fake.snapshot().cells, "All regions");
+    fake.triggerChanged(toA1(region.row, region.col), "East");
+    await session.idle();
+    expect(metric(fake, "Revenue")).toBe(String(expected("East").revenue));
+  });
+
+  it("updates a metric from an Input written inside a Stack, with a live formula", async () => {
+    const fake = createFakeExcel();
+    const session = createSession(fake, { intervalMs: 0 });
+    await session.replay([
+      '$amount = 1000\nroot = Sheet("Loan", [Stack([Input("Amount", "1000", $amount)], "row"), double])\ndouble = Metric("Double", $amount * 2)\n',
+    ]);
+    const amount = cell(fake.snapshot().cells, "1000");
+    expect(cell(fake.snapshot().cells, "2000").formula).toContain(toA1(amount.row, amount.col));
+    fake.triggerChanged(toA1(amount.row, amount.col), 1500);
+    await session.idle();
+    expect(metric(fake, "Double")).toBe("3000");
+  });
+
+  it("runs an inline Button", async () => {
+    const fake = createFakeExcel();
+    const session = createSession(fake, { intervalMs: 0 });
+    await session.replay(['$n = 1\nroot = Sheet("S", [Stack([Button("Add", @Set($n, $n + 1))], "row"), count])\ncount = Metric("Count", $n)\n']);
+    const add = cell(fake.snapshot().cells, "Add");
+    fake.triggerSelection(toA1(add.row, add.col));
+    await session.idle();
+    expect(metric(fake, "Count")).toBe("2");
   });
 });
 

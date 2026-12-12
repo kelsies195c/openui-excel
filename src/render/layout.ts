@@ -48,6 +48,8 @@ interface Ctx {
   ops: Op[];
   unknown: string[];
   anchors: Record<string, Anchor>;
+  /** Every element's identity: its statement name, or for an inline element, its parent's plus the path to it. */
+  ids: WeakMap<object, string>;
   form?: string;
   state: Record<string, unknown>;
   formats: Record<string, string>;
@@ -83,6 +85,29 @@ function font(partial: FontStyle): FontStyle {
 
 function cell(op: CellOp, ctx: Ctx): void {
   ctx.ops.push(op);
+}
+
+/**
+ * Give every element of the tree an identity. A statement keeps its name. An element written
+ * inline, such as a `Select` inside `Stack([...])`, gets its nearest statement's name plus the prop
+ * path to it (`filters.children.0`), so a binding, button, table or chart on it keeps the same key
+ * across re-renders and follow-up patches that leave its parent's shape alone.
+ */
+function assignIds(node: unknown, path: string, ids: WeakMap<object, string>): void {
+  if (Array.isArray(node)) {
+    node.forEach((child, index) => assignIds(child, `${path}.${index}`, ids));
+    return;
+  }
+  if (!isEl(node) || ids.has(node)) return;
+  const id = node.statementId || path;
+  ids.set(node, id);
+  for (const [key, value] of Object.entries(node.props)) {
+    if (Array.isArray(value) || isEl(value)) assignIds(value, `${id}.${key}`, ids);
+  }
+}
+
+function idOf(node: El, ctx: Ctx): string | undefined {
+  return node.statementId || ctx.ids.get(node);
 }
 
 function paintAnchor(el: El, row: number, col: number, cols: number, height: number, ctx: Ctx): void {
@@ -460,10 +485,11 @@ function paintButton(node: El, row: number, col: number, cols: number, ctx: Ctx)
   );
   if (cols > 1) ctx.ops.push({ kind: "merge", row, col, rows: 1, cols });
   ctx.ops.push({ kind: "border", row, col, rows: 1, cols, color: theme.colors.accent });
-  if (node.statementId) {
+  const id = idOf(node, ctx);
+  if (id) {
     ctx.ops.push({
       kind: "button",
-      statementId: node.statementId,
+      statementId: id,
       row,
       col,
       rows: 1,
@@ -606,10 +632,11 @@ function rememberBinding(
   ctx: Ctx,
   options?: { value: string; label: string }[],
 ): void {
-  if (!node.statementId || !isReactiveAssign(node.props.value)) return;
+  const id = idOf(node, ctx);
+  if (!id || !isReactiveAssign(node.props.value)) return;
   ctx.ops.push({
     kind: "binding",
-    statementId: node.statementId,
+    statementId: id,
     row,
     col,
     target: node.props.value.target,
@@ -646,7 +673,7 @@ function paintTable(node: El, row: number, col: number, _cols: number, ctx: Ctx)
   const summary = kinds.map((kind) => kind.summary);
   // A totals row needs something to add up, and more than one row to add.
   const totals = height > 1 && summary.some((kind) => kind === "sum");
-  const name = tableName(node.statementId);
+  const name = tableName(idOf(node, ctx));
   const table: TableOp = { kind: "table", name, row, col, headers, rows, totals, formats, summary };
   ctx.ops.push(table);
   return 1 + rows.length + (totals ? 1 : 0);
@@ -692,8 +719,8 @@ function columnKind(
   return { format: fractional ? "#,##0.00" : "#,##0", summary };
 }
 
-function tableName(statementId: string | undefined): string {
-  const raw = (statementId || "table").replace(/[^A-Za-z0-9_]/g, "");
+function tableName(id: string | undefined): string {
+  const raw = (id || "table").replace(/[^A-Za-z0-9_]/g, "_");
   const base = raw || "table";
   return `OpenUI_${base}`;
 }
@@ -707,7 +734,7 @@ function paintChart(node: El, row: number, col: number, cols: number, ctx: Ctx):
   const rows = 12;
   const chart: ChartOp = {
     kind: "chart",
-    id: node.statementId || `chart_${row}_${col}`,
+    id: idOf(node, ctx) || `chart_${row}_${col}`,
     chartType: type,
     title: text(node.props.title),
     row,
@@ -794,7 +821,9 @@ function columnWidths(ops: Op[]): number[] {
 }
 
 export function renderTree(root: unknown, options: RenderOptions = {}): RenderResult {
-  const ctx: Ctx = { ops: [], unknown: [], anchors: {}, state: options.state ?? {}, formats: normalizeFormats(options.formats) };
+  const ids = new WeakMap<object, string>();
+  assignIds(root, "root", ids);
+  const ctx: Ctx = { ops: [], unknown: [], anchors: {}, ids, state: options.state ?? {}, formats: normalizeFormats(options.formats) };
   const columns: ColumnsOp = { kind: "columns", widths: Array.from({ length: theme.cols }, (): number => theme.colWidth) };
   ctx.ops.push(columns);
   ctx.ops.push({ kind: "gridlines", hide: true });

@@ -206,6 +206,19 @@ describe("op diff", () => {
     expect(diff.updated.map((op) => (op.kind === "cell" ? op.value : op.kind))).toEqual(["Three"]);
   });
 
+  it("gives inline controls an identity from their parent statement that survives a re-render", () => {
+    const source = '$r = "All"\n$q = ""\nroot = Sheet("S", [filters, t])\nfilters = Stack([Select("Region", [SelectItem("All", "All"), SelectItem("West", "West")], $r), Input("Search", "", $q)], "row")\nt = Table([Col("A", [1, 2])])\n';
+    const ids = (frame: ReturnType<typeof draw>) => frame.ops.flatMap((op) => (op.kind === "binding" ? [op.statementId] : []));
+    const first = draw(source);
+    expect(ids(first)).toEqual(["filters.children.0", "filters.children.1"]);
+    expect(ids(draw(source, { $r: "West" }))).toEqual(ids(first));
+    const patched = draw(source.replace('Input("Search", "", $q)]', 'Input("Search", "", $q), Text("Hint")]'));
+    expect(ids(patched)).toEqual(ids(first));
+    const inline = draw('root = Sheet("S", [Stack([Table([Col("A", [1, 2])]), Table([Col("B", [3, 4])])])])');
+    const names = inline.ops.flatMap((op) => (op.kind === "table" ? [op.name] : []));
+    expect(new Set(names).size).toBe(2);
+  });
+
   it("treats an identical frame as empty", () => {
     const frame = draw('root = Text("Same")');
     const diff = diffOps(frame.ops, frame.ops);

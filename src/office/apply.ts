@@ -30,7 +30,7 @@ export interface DrawTarget {
 }
 
 export function chartName(op: ChartOp): string {
-  return `${PREFIX}${op.id.replace(/[^A-Za-z0-9_]/g, "")}`;
+  return `${PREFIX}${op.id.replace(/[^A-Za-z0-9_]/g, "_")}`;
 }
 
 function rangeOf(sheet: ExcelSheet, row: number, col: number, rows = 1, cols = 1): ExcelRange {

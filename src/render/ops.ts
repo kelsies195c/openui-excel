@@ -95,6 +95,7 @@ export interface ValidationOp {
 
 export interface ButtonOp {
   kind: "button";
+  /** The statement name, or for an inline button its parent statement plus the path to it. */
   statementId: string;
   row: number;
   col: number;
@@ -106,6 +107,7 @@ export interface ButtonOp {
 
 export interface BindingOp {
   kind: "binding";
+  /** The statement name, or for an inline control its parent statement plus the path to it. */
   statementId: string;
   row: number;
   col: number;
