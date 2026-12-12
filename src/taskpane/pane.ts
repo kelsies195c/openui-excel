@@ -9,7 +9,6 @@ import stamp from "../generated/conformance.json";
 import { conformanceLabel } from "./conformance";
 import freshPrompt from "../library/system-prompt.txt?raw";
 import dataPrompt from "../library/system-prompt-data.txt?raw";
-import { officeHost } from "../office/excel";
 import { describeRange, describeSelection, retarget, writeOrders } from "../office/workbook";
 import { createOwnedSheet, ownedSheets, type OwnedSheet } from "../office/registry";
 import type { ExcelHost } from "../office/types";
@@ -58,7 +57,31 @@ const EXAMPLES: [string, string][] = [
   ["Dashboard of my selection", "Make a dashboard of my selection: totals, a breakdown by category with a chart, and a filter."],
 ];
 
-const app = document.getElementById("app");
+/** Workbook events the pane follows. */
+export interface PaneEvents {
+  /** Another sheet became the active one. */
+  activated(): void;
+  /** The selection moved. */
+  selection(): void;
+  /** A sheet was deleted. */
+  deleted(id: string): void;
+}
+
+/**
+ * Where the pane runs. In Excel the host is Excel.run and the events are Office's. The browser
+ * playground passes the in-memory workbook instead; everything else in the pane is the same code.
+ */
+export interface PaneEnv {
+  /** The workbook to draw on, or null when there is none (the pane opened outside Excel). */
+  host(): ExcelHost | null;
+  /** Subscribe to workbook events. Resolves once they are wired. */
+  listen(events: PaneEvents): Promise<void>;
+  /** Open a link from an @OpenUrl button. Defaults to Office's openBrowserWindow, then window.open. */
+  openUrl?(url: string): void;
+}
+
+let app: HTMLElement | null = null;
+let env: PaneEnv = { host: () => null, listen: async () => undefined };
 /** One session per owned sheet. A replaced or deleted sheet's session is disposed. */
 const sessions = new Map<string, Session>();
 let busy = false;
@@ -315,8 +338,7 @@ function writeStream(text: string, changed: string[] = []): void {
 }
 
 function excelHost(): ExcelHost | null {
-  if (typeof Excel === "undefined" || typeof Excel.run !== "function") return null;
-  return officeHost();
+  return env.host();
 }
 
 /** The session for an owned sheet. An older session for that sheet is disposed first. */
@@ -337,7 +359,7 @@ function openSession(host: ExcelHost, id: string): Session {
     },
     onAction(event) {
       if (event.type === "open_url" && event.params.url) {
-        openExternal(String(event.params.url));
+        (env.openUrl ?? openExternal)(String(event.params.url));
         setStatus(`Opened ${String(event.params.url)}`, "ok");
       } else if (event.type === "continue_conversation") {
         const message = event.humanFriendlyMessage || "Tell me about this sheet.";
@@ -370,8 +392,8 @@ async function refreshActive(): Promise<void> {
     const registry = await ownedSheets(host);
     const owned = registry.find((entry) => entry.id === sheet.id) ?? null;
     active = { id: sheet.id, name: sheet.name, owned };
-    // A range on one of the person's own sheets: the next new-sheet prompt reads it.
-    selected = !owned && sheet.cells > 1 ? sheet.address : null;
+    // A range on one of the person's sheets or on the sample orders: the next new-sheet prompt reads it.
+    selected = (!owned || owned.kind === "data") && sheet.cells > 1 ? sheet.address : null;
     for (const id of [...sessions.keys()]) {
       // A session whose sheet is gone has nothing to listen to.
       if (!registry.some((entry) => entry.id === id)) await dropSession(id);
@@ -757,38 +779,31 @@ async function feedProgram(ready: () => Promise<Session>, input: ReturnType<type
   return sent;
 }
 
-/** Office events: which sheet is active, and which owned sheets were deleted. */
+/** Workbook events: which sheet is active, what is selected, and which owned sheets were deleted. */
 function listen(): void {
-  const host = excelHost();
-  if (!host) return;
   window.openuiSessions = () =>
     [...sessions].map(([id, live]) => ({ id, handlers: live.handlerCount(), program: live.program().length }));
-  void Excel.run(async (context) => {
-    const sheets = context.workbook.worksheets;
-    sheets.onActivated.add(async () => {
-      await refreshActive();
-      await reconnect();
-    });
-    context.workbook.onSelectionChanged.add(async () => {
-      await refreshActive();
-    });
-    sheets.onDeleted.add(async (event) => {
-      await dropSession(event.worksheetId);
-      await refreshActive();
-    });
-    await context.sync();
-  })
+  void env
+    .listen({
+      activated: async () => {
+        await refreshActive();
+        await reconnect();
+      },
+      selection: () => void refreshActive(),
+      deleted: async (id) => {
+        await dropSession(id);
+        await refreshActive();
+      },
+    })
     .then(refreshActive)
     .then(reconnect)
     .catch(() => undefined);
 }
 
-boot();
-function whenOffice(tries = 0): void {
-  if (typeof Office !== "undefined" && typeof Office.onReady === "function") {
-    void Office.onReady(() => listen());
-    return;
-  }
-  if (tries < 100) setTimeout(() => whenOffice(tries + 1), 100);
+/** Draw the pane into `root` and start following the workbook. */
+export function mountPane(root: HTMLElement, paneEnv: PaneEnv): void {
+  app = root;
+  env = paneEnv;
+  boot();
+  listen();
 }
-whenOffice();
