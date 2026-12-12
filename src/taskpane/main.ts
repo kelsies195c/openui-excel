@@ -119,11 +119,16 @@ function boot(): void {
   const stream = document.createElement("pre");
   stream.id = "stream";
   stream.setAttribute("aria-label", "OpenUI program");
+  const program = document.createElement("details");
+  program.open = true;
+  const programSummary = document.createElement("summary");
+  programSummary.textContent = "Program";
+  program.append(programSummary, stream);
 
   const footer = document.createElement("footer");
   footer.textContent = conformanceLabel(stamp);
 
-  app.append(header, demos, ask, draw, details, status, stream, footer);
+  app.append(header, demos, ask, draw, details, status, program, footer);
 }
 
 function field(name: string, value: string, type: string): { label: HTMLLabelElement; input: HTMLInputElement } {
@@ -190,18 +195,18 @@ function writeStream(text: string, changed: string[] = []): void {
   if (!stream) return;
   const marked = new Set(changed);
   if (marked.size === 0) {
-    stream.textContent = text;
-  } else {
-    stream.replaceChildren();
-    let active = false;
-    for (const line of text.split("\n")) {
-      const match = /^(\$?[A-Za-z_][\w]*)\s*=/.exec(line);
-      if (match) active = marked.has(match[1]);
-      const span = document.createElement("span");
-      if (active) span.className = "changed";
-      span.textContent = `${line}\n`;
-      stream.append(span);
-    }
+    const last = [...text.matchAll(/^(\$?[A-Za-z_][\w]*)\s*=/gm)].at(-1)?.[1];
+    if (last) marked.add(last);
+  }
+  stream.replaceChildren();
+  let active = false;
+  for (const line of text.split("\n")) {
+    const match = /^(\$?[A-Za-z_][\w]*)\s*=/.exec(line);
+    if (match) active = marked.has(match[1]);
+    const span = document.createElement("span");
+    if (active) span.className = "changed";
+    span.textContent = `${line}\n`;
+    stream.append(span);
   }
   stream.scrollTop = stream.scrollHeight;
 }

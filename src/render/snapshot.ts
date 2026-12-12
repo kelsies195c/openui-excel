@@ -28,6 +28,7 @@ export interface ChartSnapshot {
   cols: number;
   labels: string[];
   series: { name: string; values: number[] }[];
+  colors?: string[];
 }
 
 export interface SheetSnapshot {

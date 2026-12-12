@@ -23,6 +23,8 @@ export const theme = {
       green: { fill: "#E5F4EC", ink: "#1F7A4D" },
       red: { fill: "#FDECEC", ink: "#B42318" },
     },
+    /** Chart series, in order. The first is the accent, so a one-series chart is not Excel blue. */
+    series: ["#0E6B67", "#C4A35A", "#1F7A4D", "#B42318", "#3D4754"],
   },
   size: {
     body: 12,

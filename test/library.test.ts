@@ -16,7 +16,7 @@ const propOrder: Record<string, string[]> = {
   Card: ["title", "children"],
   Text: ["text", "variant"],
   Tag: ["text", "color"],
-  Metric: ["label", "value"],
+  Metric: ["label", "value", "delta"],
   Button: ["label", "action", "variant", "share"],
   Form: ["name", "children"],
   Input: ["name", "placeholder", "value", "rules"],

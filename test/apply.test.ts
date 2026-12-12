@@ -24,6 +24,7 @@ describe("fake excel apply", () => {
     expect(fake.snapshot().showGridlines).toBe(false);
     expect(fake.snapshot().cells.some((cell) => cell.text === "84200" || cell.text === "84,200")).toBe(true);
     expect(fake.snapshot().charts.some((chart) => chart.type === "Line" && chart.series[0]?.values[0] === 72000)).toBe(true);
+    expect(fake.snapshot().charts[0]?.colors?.[0]).toBe("#0E6B67");
     expect(fake.snapshot().tables.length).toBe(1);
     expect(fake.value("Notes", 0, 0)).toBe(notes);
   });

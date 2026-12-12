@@ -253,14 +253,17 @@ function paintCard(node: El, row: number, col: number, cols: number, ctx: Ctx): 
       row,
       col,
       value: text(node.props.title),
-      fill: theme.colors.card,
-      font: font({ bold: true, size: theme.size.body, color: theme.colors.ink }),
+      fill: theme.colors.accent,
+      font: font({ bold: true, size: theme.size.body, color: theme.colors.accentInk }),
     },
     ctx,
   );
   if (cols > 1) ctx.ops.push({ kind: "merge", row, col, rows: 1, cols });
+  const at = ctx.ops.length;
   const body = layoutColumn(list(node.props.children), row + 1, col, cols, ctx);
   const rows = 1 + body;
+  // The fill goes under the children, so their own fills (inputs, tags) stay on top. The title band keeps the accent.
+  if (body > 0) ctx.ops.splice(at, 0, { kind: "fill", row: row + 1, col, rows: body, cols, color: theme.colors.card });
   ctx.ops.push({ kind: "border", row, col, rows, cols, color: theme.colors.line });
   return rows;
 }
@@ -360,7 +363,29 @@ function paintMetric(node: El, row: number, col: number, cols: number, ctx: Ctx)
     ctx.ops.push({ kind: "merge", row, col, rows: 1, cols });
     ctx.ops.push({ kind: "merge", row: row + 1, col, rows: 1, cols });
   }
+  const delta = num(node.props.delta);
+  if (delta != null) {
+    const trend = trendText(delta);
+    cell(
+      {
+        kind: "cell",
+        row: row + 2,
+        col,
+        value: trend.text,
+        font: font({ bold: true, size: theme.size.label, color: trend.color }),
+      },
+      ctx,
+    );
+    if (cols > 1) ctx.ops.push({ kind: "merge", row: row + 2, col, rows: 1, cols });
+  }
   return 3;
+}
+
+function trendText(delta: number): { text: string; color: string } {
+  const arrow = delta === 0 ? "·" : delta > 0 ? "▲" : "▼";
+  const abs = Math.abs(delta);
+  const shown = abs <= 2 && !Number.isInteger(abs) ? `${(abs * 100).toFixed(1)}%` : String(abs);
+  return { text: `${arrow} ${shown}`, color: delta < 0 ? theme.colors.bad : theme.colors.good };
 }
 
 function paintButton(node: El, row: number, col: number, cols: number, ctx: Ctx): number {

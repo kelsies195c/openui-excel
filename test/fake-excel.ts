@@ -42,6 +42,7 @@ interface SheetData {
   visibility: string;
   tables: TableData[];
   charts: ChartData[];
+  frozenRows: number;
   selection: Array<(address: string) => void>;
   changed: Array<(address: string, value: unknown, source: string) => void>;
   selected: string;
@@ -97,6 +98,7 @@ export function createFakeExcel(options?: { excelApi18?: boolean }): FakeExcel {
         visibility: "visible",
         tables: [],
         charts: [],
+        frozenRows: 0,
         selection: [],
         changed: [],
         selected: "A1",
@@ -221,6 +223,13 @@ export function createFakeExcel(options?: { excelApi18?: boolean }): FakeExcel {
         ctx.queue(() => {
           if (data) active = data.name;
         });
+      },
+      freezePanes: {
+        freezeRows(count: number) {
+          ctx.queue(() => {
+            if (data) data.frozenRows = count;
+          });
+        },
       },
     } as ExcelSheet;
     return sheet;
@@ -714,6 +723,7 @@ function addChart(
     cols: 6,
     labels: [],
     series: [],
+    colors: [],
   };
   ctx.queue(() => {
     if (!data) return;
@@ -763,6 +773,46 @@ function chartApi(ctx: { queue(job: () => void): void }, find: () => ChartData |
         const sheet = chart ? chartSheets.get(chart) : undefined;
         if (sheet) sheet.charts = sheet.charts.filter((item) => item !== chart);
       });
+    },
+    series: {
+      getItemAt(index: number) {
+        return {
+          points: {
+            getItemAt(point: number) {
+              return {
+                format: {
+                  fill: {
+                    setSolidColor(color: string) {
+                      later((chart) => {
+                        chart.colors = chart.colors ?? [];
+                        chart.colors[point] = color;
+                      });
+                    },
+                  },
+                },
+              };
+            },
+          },
+          format: {
+            fill: {
+              setSolidColor(color: string) {
+                later((chart) => {
+                  chart.colors = chart.colors ?? [];
+                  chart.colors[index] = color;
+                });
+              },
+            },
+            line: {
+              set color(value: string) {
+                later((chart) => {
+                  chart.colors = chart.colors ?? [];
+                  chart.colors[index] = value;
+                });
+              },
+            },
+          },
+        };
+      },
     },
     setPosition(start: ExcelRange, end: ExcelRange) {
       const a = start as unknown as { row: number; col: number };

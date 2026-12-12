@@ -9,7 +9,7 @@
   "closed = Tag(\"Closed\", \"red\")\n",
   "draft = Tag(\"Draft\", \"gray\")\n",
   "metrics = Stack([samples, coverage], \"row\")\n",
-  "samples = Metric(\"Samples\", 12)\n",
+  "samples = Metric(\"Samples\", 12, 2)\n",
   "coverage = Metric(\"Coverage\", 1)\n",
   "columns = Stack([colA, colB], \"column\")\n",
   "colA = Text(\"Column one\")\n",

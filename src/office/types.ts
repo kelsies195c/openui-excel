@@ -49,6 +49,7 @@ export interface ExcelSheet {
   };
   onSelectionChanged: { add(handler: (args: { address: string }) => void): void };
   onChanged: { add(handler: (args: ChangedArgs) => void): void };
+  freezePanes: { freezeRows(rows: number): void };
 }
 
 export interface ChangedArgs {
@@ -98,6 +99,15 @@ export interface ExcelChart {
   chartType: string;
   title: { text: string };
   legend: { visible: boolean };
+  series: {
+    getItemAt(index: number): {
+      points: { getItemAt(index: number): { format: { fill: { setSolidColor(color: string): void } } } };
+      format: {
+        fill: { setSolidColor(color: string): void };
+        line: { color: string };
+      };
+    };
+  };
   delete(): void;
   setData(source: ExcelRange, seriesBy: string): void;
   setPosition(start: ExcelRange, end: ExcelRange): void;

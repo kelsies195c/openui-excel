@@ -61,10 +61,11 @@ const Tag = defineComponent({
 
 const Metric = defineComponent({
   name: "Metric",
-  description: "A labeled number",
+  description: "A labeled number. The optional delta is the change, drawn as a trend under the value",
   props: z.object({
     label: z.string(),
     value: z.number(),
+    delta: z.number().optional(),
   }),
   component: null,
 });

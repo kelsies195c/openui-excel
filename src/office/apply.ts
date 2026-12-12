@@ -93,6 +93,9 @@ function drop(sheet: ExcelSheet, op: Op, sheetName: string): void {
     case "border":
       for (const edge of EDGES) rangeOf(sheet, op.row, op.col, op.rows, op.cols).format.borders.getItem(edge).style = "None";
       break;
+    case "fill":
+      rangeOf(sheet, op.row, op.col, op.rows, op.cols).format.fill.color = theme.colors.paper;
+      break;
     case "rowHeight":
       rangeOf(sheet, op.row, 0).format.useStandardHeight = true;
       break;
@@ -168,6 +171,13 @@ function updateTable(sheet: ExcelSheet, op: TableOp): void {
   rangeOf(sheet, op.row + 1, op.col, values.length, width).values = values;
 }
 
+function styleHeader(sheet: ExcelSheet, op: TableOp): void {
+  const head = rangeOf(sheet, op.row, op.col, 1, Math.max(op.headers.length, 1));
+  head.format.fill.color = theme.colors.accent;
+  head.format.font.color = theme.colors.accentInk;
+  head.format.font.bold = true;
+}
+
 function writeTable(sheet: ExcelSheet, op: TableOp, sheetName: string): void {
   const width = Math.max(op.headers.length, 1);
   const name = excelTableName(sheetName, op.name);
@@ -176,7 +186,9 @@ function writeTable(sheet: ExcelSheet, op: TableOp, sheetName: string): void {
   range.values = body;
   const table = sheet.tables.add(range, true);
   table.name = name;
-  table.style = "TableStyleMedium2";
+  table.style = "TableStyleLight9";
+  // Name the header colors ourselves, so the table matches the theme whatever the built-in style does.
+  styleHeader(sheet, op);
   if (op.totals) {
     table.showTotals = true;
     // Excel's own totals row puts a SUM in the last column. Say what each column needs instead.
@@ -241,6 +253,25 @@ function placeChart(sheet: ExcelSheet, op: ChartOp, chart: ReturnType<ExcelSheet
   chart.legend.visible = many;
 }
 
+/** Series colors only stick after the chart exists, so this runs in a second sync. */
+function colorChart(chart: ReturnType<ExcelSheet["charts"]["getItem"]>, op: ChartOp): void {
+  if (op.chartType === "pie" || op.chartType === "donut") {
+    // One series, one color per slice.
+    const slices = chart.series.getItemAt(0).points;
+    op.labels.forEach((_, index) => {
+      slices.getItemAt(index).format.fill.setSolidColor(theme.colors.series[index % theme.colors.series.length]);
+    });
+    return;
+  }
+  op.series.forEach((_, index) => {
+    const color = theme.colors.series[index % theme.colors.series.length];
+    const point = chart.series.getItemAt(index);
+    // A line series has no fill. setSolidColor throws on Excel on the web.
+    if (op.chartType === "line") point.format.line.color = color;
+    else point.format.fill.setSolidColor(color);
+  });
+}
+
 /**
  * Apply one diff in a single Excel.run with a single sync. The sheet is addressed by name, so no
  * load is needed. Unchanged ops are not touched.
@@ -277,10 +308,15 @@ export async function applyFrame(
     const writing = [...diff.added, ...diff.updated];
     for (const op of writing) {
       if (op.kind === "columns") rangeOf(sheet, 0, 0, 1, op.count).format.columnWidth = op.width;
+      else if (op.kind === "fill") rangeOf(sheet, op.row, op.col, op.rows, op.cols).format.fill.color = op.color;
       else if (op.kind === "rowHeight") rangeOf(sheet, op.row, 0).format.rowHeight = op.height;
       else if (op.kind === "gridlines") {
         if (op.hide && host.supports("ExcelApi", "1.8")) sheet.showGridlines = false;
       }
+    }
+    // A card's fill is redrawn as it grows and would cover a table header written in an earlier frame.
+    if (writing.some((op) => op.kind === "fill")) {
+      for (const op of frame.ops) if (op.kind === "table") styleHeader(sheet, op);
     }
     for (const op of writing) {
       if (op.kind === "cell") writeCell(sheet, op);
@@ -320,8 +356,14 @@ export async function applyFrame(
       });
     }
     data.getRangeByIndexes(0, 0, 1, 3).values = [["openui", sheetName, frame.region.rows]];
+    if (host.supports("ExcelApi", "1.2")) sheet.freezePanes.freezeRows(1);
 
     await context.sync();
+    const charts = [...diff.added, ...diff.updated].filter((op): op is ChartOp => op.kind === "chart");
+    if (charts.length > 0) {
+      for (const op of charts) colorChart(sheet.charts.getItem(chartName(op)), op);
+      await context.sync();
+    }
   });
 }
 

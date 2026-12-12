@@ -36,6 +36,15 @@ export interface BorderOp {
   color: string;
 }
 
+export interface FillOp {
+  kind: "fill";
+  row: number;
+  col: number;
+  rows: number;
+  cols: number;
+  color: string;
+}
+
 export interface RowHeightOp {
   kind: "rowHeight";
   row: number;
@@ -120,6 +129,7 @@ export type Op =
   | CellOp
   | MergeOp
   | BorderOp
+  | FillOp
   | RowHeightOp
   | TableOp
   | ChartOp
@@ -157,6 +167,8 @@ export function opKey(op: Op): string {
       return `merge:${op.row}:${op.col}:${op.rows}:${op.cols}`;
     case "border":
       return `border:${op.row}:${op.col}:${op.rows}:${op.cols}`;
+    case "fill":
+      return `fill:${op.row}:${op.col}:${op.rows}:${op.cols}`;
     case "rowHeight":
       return `row:${op.row}`;
     case "table":

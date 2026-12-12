@@ -36,7 +36,7 @@ Form(name: string, children: any[]) — Groups its inputs under a form name
 ### Content
 Text(text: string, variant?: "body" | "heading") — A run of text
 Tag(text: string, color?: "gray" | "green" | "red") — A small colored label
-Metric(label: string, value: number) — A labeled number
+Metric(label: string, value: number, delta?: number) — A labeled number. The optional delta is the change, drawn as a trend under the value
 Table(columns: any[]) — A table built from columns
 Col(label: string, data?: any[]) — One table column: a header and its cell values
 Chart(type: "bar" | "column" | "line" | "area" | "pie" | "donut", title: string, labels: (string | number)[], series: {name: string, values: number[]}[]) — An Excel chart. series is a list of { name, values }
