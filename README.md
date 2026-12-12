@@ -1,8 +1,12 @@
 # OpenUI for Excel
 
-OpenUI Lang describes a user interface as data. This add-in renders that data as native Excel objects on the worksheet: cells, merges, number formats, Excel Tables, charts, data validation, and formulas. The task pane only starts a stream. The interface a person uses is the sheet.
+**The sheet is the interface.** OpenUI Lang describes a user interface as data. This add-in renders it as native Excel objects: cells, merges, number formats, Excel Tables, charts, data validation, and live formulas. The task pane is a thin console. What a person uses is the worksheet.
 
-A generated HTML pane would lose the point of the renderer track. Buttons are cells, a Select is a dropdown, a Table is an Excel Table, and a Metric that divides two inputs is also an Excel formula, so it stays live after the add-in has drawn it.
+- **Streams visibly.** A model (or a recorded demo) streams OpenUI Lang and the sheet builds up statement by statement, with grey placeholders for what has not arrived.
+- **Works on your data.** Select a range on any sheet, say "make a dashboard of this", and the model builds the UI over `Query("read_range")`, `@Each`, `@Sum` and `@Filter` on a new sheet. Edit the source cells and the dashboard follows.
+- **Edits, not redraws.** A follow-up such as "make the chart a column chart" returns only the changed statements. Only those objects change on the sheet.
+- **Native.** A Button is a clickable cell, a Select is a dropdown, a Table is an Excel Table, and a Metric that divides two inputs is also an Excel formula, so it stays live after the add-in has drawn it.
+- **Conformant.** OpenUI 1.0 conformance 59/59, renderer 55/55, stamped into the pane footer at build time.
 
 ## 1. Judge quick start
 
@@ -10,8 +14,8 @@ You need Excel on the web (a Microsoft account is enough) and a place that serve
 
 1. Build the static task pane: `npm run build`. The files land in `dist/`.
 2. Host `dist/` at an HTTPS origin. Two origins already named in `host.config.json`:
+   - `https://openui-excel.pages.dev` (the hosted site, see `DEPLOY.md`)
    - GitHub Pages: `https://openui-excel.pages.dev/`
-   - `https://openui-excel.pages.dev`
 3. Point the manifest at that origin and rebuild it:
 
    ```bash
@@ -40,12 +44,19 @@ Do not run `wrangler login` until you are ready to deploy. CORS allows only `OPE
 
 ```bash
 npm install --no-audit --no-fund
-npm run dev
+npm run dev        # Vite on http://127.0.0.1:3000, plain HTTP
 ```
 
-`npm run dev` is Vite on `http://127.0.0.1:3000`. Use it to work on the task pane and to confirm the page loads. It is plain HTTP on purpose.
+Excel needs HTTPS for a sideload. Serve the same Vite server over HTTPS by pointing it at a certificate you already trust (no CA is installed by this repo), and give the dev proxy the model settings in its own environment:
 
-This repo does not install a certificate authority. `office-addin-dev-certs` would add a system CA, so it is not part of setup. For a local HTTPS sideload, terminate TLS with a certificate you already trust (a reverse proxy, or a host you control) and set `sourceLocation` in `host.config.json` or `OPENUI_SOURCE_LOCATION` to that origin before `npm run build`.
+```bash
+HTTPS_CERT=/path/cert.pem HTTPS_KEY=/path/key.pem \
+OPENUI_LLM_API_BASE=https://your-openai-compatible-host/v1 \
+OPENUI_LLM_API_KEY=... OPENUI_LLM_MODEL=qwen3-next-80b-instruct \
+npx vite
+```
+
+The key stays in the server process. The browser only calls `/api/chat`. Without the three `OPENUI_LLM_*` variables the offline demos still work. Deploying is in `DEPLOY.md`.
 
 | Command | What it does |
 | --- | --- |
@@ -89,19 +100,25 @@ If the model returns a program with parser errors, the pane sends `message` and 
 | --- | --- |
 | `Sheet` | Title row, then the children. The grid is 12 columns. |
 | `Stack` | Column, or a row whose column width is fixed by the first child. |
-| `Card` | Bordered block with a title row. |
+| `Card` | Accent title band over a filled, bordered block. |
 | `Text` | A cell. A heading uses a taller row. |
-| `Tag` | A small colored cell. |
-| `Metric` | Grey label, large value, green or red when the label is a rate. Formats such as `$#,##0` and `0.0%`. |
+| `Tag` | A pill-like cell filled with the tag colour. |
+| `Metric` | Grey label, large value, an optional `delta` drawn as a green or red trend line. Formats such as `$#,##0` and `0.0%`. |
 | `Button` | A styled cell. The click is `worksheet.onSelectionChanged`. |
 | `Form` | Groups the inputs under it. |
 | `Input` | Label plus a cream cell bound to a `$variable`. |
 | `Select` | A data-validation dropdown bound to a `$variable`. The cell shows the option label. |
 | `SelectItem` | One dropdown entry. |
-| `Table` / `Col` | An Excel Table (`TableStyleMedium2`). Amount columns get `$#,##0` and a `SUBTOTAL` sum in the totals row, rate columns get `0.0%` and an average. |
-| `Chart` | A chart of type bar, column, line, area, pie, or donut. The source range is on `_openui_data`. |
+| `Table` / `Col` | An Excel Table with a header in the theme accent. Amount columns get `$#,##0` and a `SUBTOTAL` sum in the totals row, rate columns get `0.0%` and an average. |
+| `Chart` | A chart of type bar, column, line, area, pie, or donut, coloured from the theme series. The source range is on `_openui_data`. |
 
 `Input.value` and `Select.value` are the bindable props. Built-ins are the ones in the OpenUI spec (`@Each`, `@Set`, `@Sum`, and the rest of that set). Arithmetic is the operators, not extra functions.
+
+## Your data and edits
+
+- **Your data.** When a range is selected, the pane sends its address, headers, column types and a small sample, and the model writes `Query("read_range", { address })`. The dashboard goes on a new `OpenUI <n>` sheet. The source sheet is never written. The session listens to `onChanged` on the source sheet, debounces, re-reads the ranges the program queries and redraws through the same diff, so editing a revenue cell moves the dashboard.
+- **Edits.** With a program on the sheet, a prompt is a follow-up: the model gets the program and returns only changed or new statements, `mergeStatements` merges them, and the stream view marks the changed statements. **Start over** forgets the program. **Edit** applies a recorded change to Budget without a model.
+- **Actions.** `@Set`, `@Reset` and `@Run` run from cell clicks. `@OpenUrl` uses `Office.context.ui.openBrowserWindow` and falls back to `window.open`. `@ToAssistant(message)` sends the message to the model as a follow-up.
 
 ## Conformance
 
@@ -124,9 +141,10 @@ lang-core prints `Unexpected unmapped Comp node: Query` while it evaluates a `Qu
 
 ## Limits
 
-- Gridlines turn off only when ExcelApi 1.8 is available. Older hosts keep their gridlines.
+- The model sometimes writes shapes the library does not have (a range helper, a group-by). The pane sends the parser's message back once, and the prompt now teaches the common idioms, but a second miss stays on the sheet with its error shown.
+- Group totals need the category names written out, taken from the sample the model is shown.
 - The formula transpiler covers expressions of bound cells. A `Query` result, `@Filter`, or a field read such as `shown.amount` stays a value computed by lang-core.
-- The fake workbook used in tests records formulas and does not calculate them. The number on the sheet in those tests is the lang-core value.
+- Gridlines turn off, and the title row freezes, only where the Excel API supports it (1.8 and 1.2). Verified in Excel on the web; Excel on Windows and Mac were not tried.
 - Demo tools are in-memory: `sales`, `metrics`, and `save_budget`, plus `read_range`.
-- The add-in clears only the region it previously drew on the target sheet.
-- This repository does not deploy the add-in. Hosting `dist/` is a separate step.
+- The per-IP rate limit in the Worker is per isolate, not global.
+- This repository does not deploy anything. See `DEPLOY.md`.

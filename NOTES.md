@@ -24,8 +24,6 @@ Not verified in a real workbook:
 
 - A frame that Excel refuses. The path (error in the pane, clean redraw on the next frame) is covered by a test with a host that rejects, but no real refusal was seen after the fixes.
 - Excel on Windows or Mac, and the `manifest.xml` sideload from a hosted origin (the test used the localhost dev server).
-- Live model streaming with an API key.
-- Bar, area, and pie charts (column, line, and doughnut were drawn).
 
 The fake workbook in `test/fake-excel.ts` was updated with what Excel did: the default totals row, `getItem` failing at `sync` for a missing sheet or chart, `onChanged` for the add-in's own writes, `setData` on an existing chart.
 
@@ -33,10 +31,18 @@ The fake workbook in `test/fake-excel.ts` was updated with what Excel did: the d
 
 `office-addin-dev-certs install` was not run. The task forbids it because it installs a system CA. The dev server is Vite over plain HTTP. HTTPS is documented in the README as an origin you already trust, GitHub Pages, or `openui-excel.pages.dev`. Nothing was deployed.
 
-## The model
+## The model (earlier note; live calls were made later, see STATUS.md)
 
 No live chat-completion call was made. There is no API key in the repo, and tests must not use the network. `test/stream.test.ts` feeds a recorded SSE body to the same reader the pane uses, checks that a retry is requested only when an error has both `message` and `hint`, and checks that one `mergeStatements` patch updates the fake sheet.
 
 ## lang-core warning during conformance
 
 Evaluating a `Query` prints `[openui] Unexpected unmapped Comp node: Query`. It comes from lang-core, the fixture still passes, and the renderer check still passes. It is not treated as a failure.
+
+## Verified later (TASK2, 2026-12-12)
+
+- Live model through the same-origin proxy: three prompts and several follow-ups, timings in STATUS.md.
+- Bar, column, line, area, pie and doughnut charts were all drawn (the tour reads back all six). Pie and doughnut slices take the theme series colours.
+- `@OpenUrl` was checked with `openBrowserWindow` stubbed, so no browser window opened. `@ToAssistant` fired a model turn from a cell click; the model's reply was a no-change patch once and a correct patch when asked directly, so that path depends on the model.
+- Still not tried: Excel on Windows or Mac, a hosted sideload, the Cloudflare Worker (written, bundles with esbuild, never run).
+- The Chrome profile and certificate used for the rig hold a Microsoft session. Delete them when the work is done.
