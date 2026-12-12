@@ -30,7 +30,8 @@ export async function writeOrders(host: ExcelHost): Promise<string> {
     const probe = found.getRangeByIndexes(0, 0, matrix.length, 3);
     probe.load("values");
     await context.sync();
-    const same = matrix.every((row, r) => row.slice(0, 3).every((value, c) => probe.values[r]?.[c] === value));
+    // Region and product, row by row. The date column is skipped: Excel stores the dates it parsed as serials.
+    const same = matrix.every((row, r) => [1, 2].every((c) => probe.values[r]?.[c] === row[c]));
     return same ? ("sample" as const) : ("theirs" as const);
   });
   if (existing === "sample") return qualify("Data", `A1:${String.fromCharCode(64 + width)}${matrix.length}`);

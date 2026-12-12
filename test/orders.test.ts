@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { orderMatrix } from "../src/runtime/orders";
 import { createOwnedSheet } from "../src/office/registry";
 import { describeSelection, retarget, writeOrders } from "../src/office/workbook";
 import { orderRows } from "../src/runtime/orders";
@@ -91,6 +92,17 @@ describe("your data", () => {
     const chunks = retarget(JSON.parse(readFileSync("demos/orders.oui", "utf8")) as string[], address);
     expect(chunks.join("")).toContain(`address: "'Sample orders 1'!A1:E41"`);
     expect(chunks.join("")).not.toContain("Data!A1:E41");
+  });
+
+  it("reuses a Data sheet that already holds the sample, even with dates stored as serials", async () => {
+    const fake = createFakeExcel();
+    await fake.run(async (context) => {
+      const rows = orderMatrix().map((row, index) => (index === 0 ? row : [46022 + index, ...row.slice(1)]));
+      context.workbook.worksheets.add("Data").getRangeByIndexes(0, 0, rows.length, rows[0].length).values = rows;
+      await context.sync();
+    });
+    expect(await writeOrders(fake)).toBe("Data!A1:E41");
+    expect(fake.sheetNames()).not.toContain("Sample orders 1");
   });
 
   it("lists every category and per-column stats for the model", async () => {
