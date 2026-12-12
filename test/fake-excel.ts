@@ -88,7 +88,7 @@ export function createFakeExcel(options?: { excelApi18?: boolean }): FakeExcel {
       sheet = {
         name,
         cells: new Map(),
-        colWidth: 8.43,
+        colWidth: 48, // Excel default column, in points
         rowHeights: new Map(),
         showGridlines: true,
         visibility: "visible",

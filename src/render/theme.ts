@@ -1,7 +1,7 @@
 /** One theme for the sheet. Excel colors are hex, no alpha. */
 export const theme = {
   cols: 12,
-  colWidth: 7,
+  colWidth: 60, // points (Office.js columnWidth unit); 60pt = 80px
   gap: 1,
   rowSlot: 3,
   font: "Aptos",
