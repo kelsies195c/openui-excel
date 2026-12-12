@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createSession } from "../src/runtime/session";
-import { healRequest, readSse } from "../src/taskpane/stream";
+import { followUpPrompt, healRequest, openExternal, readSse } from "../src/taskpane/stream";
 import { createFakeExcel } from "./fake-excel";
 
 const SSE = [
@@ -24,6 +24,28 @@ describe("model stream", () => {
     const program = await readSse(body, (text) => parts.push(text));
     expect(parts.join("")).toBe('root = Text("Hi")\n');
     expect(program).toBe('root = Text("Hi")\n');
+  });
+
+  it("tells a follow-up to return only the statements that change", () => {
+    const text = followUpPrompt("make the chart a bar chart", 'chart = Chart("line", "Cash", labels, [])');
+    expect(text).toContain("make the chart a bar chart");
+    expect(text).toContain("statements that change");
+    expect(text).toContain('Chart("line"');
+  });
+
+  it("opens a url with the Office helper when Excel provides one", () => {
+    const opened: string[] = [];
+    const global = globalThis as { Office?: unknown; window?: unknown };
+    const previousOffice = global.Office;
+    const previousWindow = global.window;
+    global.Office = { context: { ui: { openBrowserWindow: (url: string) => opened.push(`office:${url}`) } } };
+    global.window = { open: (url: string) => opened.push(`window:${url}`) };
+    openExternal("https://example.com");
+    global.Office = undefined;
+    openExternal("https://example.com/docs");
+    global.Office = previousOffice;
+    global.window = previousWindow;
+    expect(opened).toEqual(["office:https://example.com", "window:https://example.com/docs"]);
   });
 
   it("asks for a patch only when an error has a message and a hint", () => {

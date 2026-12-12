@@ -56,8 +56,10 @@ export interface Session {
   begin(): Promise<void>;
   /** Parser and validation errors for the current program, with hints for a model. */
   errors(): OpenUIError[];
-  /** Merge a patch into the program and draw the result. */
-  applyPatch(patch: string): Promise<void>;
+  /** The program currently on the sheet. */
+  program(): string;
+  /** Merge a patch into the program and draw the result. Returns the statement names that changed. */
+  applyPatch(patch: string): Promise<string[]>;
 }
 
 const PARK = toA1(0, 12);
@@ -414,14 +416,50 @@ export function createSession(host: ExcelHost, options: SessionOptions = {}): Se
       const names = Object.keys(schema.$defs ?? {});
       return enrichErrors(parser.getResult(ended).meta.errors, schema, names);
     },
+    program() {
+      return source;
+    },
     async applyPatch(patch: string) {
+      const before = mergeStatements(source, "");
       source = mergeStatements(source, patch);
+      const changed = changedStatements(before, source);
       parser = createStreamingParser(excelLibrary.toJSONSchema(), excelLibrary.root);
       parser.push(source, true);
       ended = true;
       await flush(true);
+      return changed;
     },
   };
+}
+
+/** Statements keyed by name. A line that does not start a statement stays with the one above it. */
+export function statementMap(source: string): Map<string, string> {
+  const map = new Map<string, string>();
+  let name = "";
+  let body = "";
+  const flush = () => {
+    if (name) map.set(name, body);
+  };
+  for (const line of source.split("\n")) {
+    const match = /^(\$?[A-Za-z_][\w]*)\s*=/.exec(line);
+    if (match) {
+      flush();
+      name = match[1];
+      body = line;
+    } else if (name) body += `\n${line}`;
+  }
+  flush();
+  return map;
+}
+
+/** Names whose text changed, in the order they appear in the merged program, then removals. */
+export function changedStatements(before: string, after: string): string[] {
+  const previous = statementMap(before);
+  const next = statementMap(after);
+  const names: string[] = [];
+  for (const [name, body] of next) if (previous.get(name) !== body) names.push(name);
+  for (const name of previous.keys()) if (!next.has(name)) names.push(name);
+  return names;
 }
 
 function coerce(previous: unknown, raw: unknown, binding: BindingOp): unknown {

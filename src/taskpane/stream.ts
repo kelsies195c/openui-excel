@@ -10,6 +10,27 @@ export interface HealError {
   severity?: string;
 }
 
+/** What a follow-up turn sends: the request, plus the program already on the sheet. */
+export function followUpPrompt(request: string, program: string): string {
+  return [
+    request.trim(),
+    "The sheet already shows this OpenUI program. Return only the statements that change or that are new.",
+    "Keep each statement's name. Do not repeat unchanged statements. Do not use markdown.",
+    program.trim(),
+  ].join("\n\n");
+}
+
+/** Office on the web blocks window.open. The add-in API is openBrowserWindow. */
+export function openExternal(url: string): void {
+  const office = (globalThis as { Office?: { context?: { ui?: { openBrowserWindow?: (url: string) => void } } } }).Office;
+  const open = office?.context?.ui?.openBrowserWindow;
+  if (typeof open === "function") {
+    open(url);
+    return;
+  }
+  if (typeof window !== "undefined" && typeof window.open === "function") window.open(url, "_blank", "noopener");
+}
+
 /** One follow-up, and only when the parser left a message and a hint. */
 export function healRequest(errors: HealError[]): string | null {
   const actionable = errors.filter((error) => error.severity !== "warning" && error.message && error.hint);

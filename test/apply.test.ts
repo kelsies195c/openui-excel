@@ -42,6 +42,26 @@ describe("fake excel apply", () => {
     expect(cells.find((cell) => cell.text === "72000")?.numFmt).toBe('"$"#,##0');
   });
 
+  it("clears a sheet whose last draw was recorded under another name", async () => {
+    const fake = createFakeExcel();
+    const first = createSession(fake, { intervalMs: 0 });
+    await first.replay(JSON.parse(readFileSync("demos/saas.oui", "utf8")) as string[]);
+    expect(fake.snapshot().cells.some((cell) => cell.text === "84200" || cell.text === "84,200")).toBe(true);
+    const other = createSession(fake, { intervalMs: 0, sheetName: "Other" });
+    await other.begin();
+    await other.replay(['root = Sheet("Elsewhere", [label])\n', 'label = Text("Away")\n']);
+    const again = createSession(fake, { intervalMs: 0 });
+    await again.begin();
+    await again.replay(JSON.parse(readFileSync("demos/budget.oui", "utf8")) as string[]);
+    const texts = fake.snapshot().cells.map((cell) => cell.text);
+    expect(texts).toContain("Budget planner");
+    expect(texts).toContain("Spend");
+    expect(texts).toContain("42000");
+    expect(texts).not.toContain("ARR");
+    expect(texts).not.toContain("84200");
+    expect(fake.snapshot("Other").cells.some((cell) => cell.text === "Away")).toBe(true);
+  });
+
   it("clears the previous demo, its table and its charts, before the next one", async () => {
     const fake = createFakeExcel();
     const session = createSession(fake, { intervalMs: 0 });

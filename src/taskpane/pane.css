@@ -136,6 +136,10 @@ summary {
   color: #b42318;
 }
 
+#stream .changed {
+  background: #e7f0ef;
+}
+
 #stream {
   flex: 1;
   margin: 0;

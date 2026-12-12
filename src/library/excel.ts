@@ -219,6 +219,7 @@ export const excelPromptOptions: PromptOptions = {
     "Use operators and @Sum @Avg @Min @Max @Round @Abs @Floor @Ceil for numbers that should remain Excel formulas.",
     "Prefer Query(...) over copied numbers when a tool can supply the data.",
     "When the user selected a range, call Query(\"read_range\", { address: \"Sheet!A1:B2\" }, { rows: [] }) and derive every number with @Sum, @Count, @Avg, @Filter, or @Each on data.rows. Never paste the sample into the program.",
+    "When the user message includes an existing program and asks for changed statements only, return just those statements. Do not repeat unchanged statements, and do not start over with root unless root itself changes.",
   ],
   examples: [
     [

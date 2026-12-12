@@ -45,6 +45,42 @@ describe("bindings, buttons, and tools", () => {
     expect(fake.snapshot().charts[0]?.series[0]?.values.at(-1)).toBe(75780);
   });
 
+  it("patches the budget chart in place and keeps an edited input", async () => {
+    const fake = createFakeExcel();
+    const session = createSession(fake, { intervalMs: 0 });
+    await session.replay(JSON.parse(readFileSync("demos/budget.oui", "utf8")) as string[]);
+    const head = cell(fake.snapshot().cells, "Headcount");
+    const reset = cell(fake.snapshot().cells, "Reset inputs");
+    const spend = cell(fake.snapshot().cells, "42000");
+    fake.triggerChanged(toA1(spend.row, spend.col), 60000);
+    await session.idle();
+    const changed = await session.applyPatch(readFileSync("demos/budget-edit.oui", "utf8"));
+    expect(changed).toEqual(["root", "chart", "burn", "bump", "saved", "save", "savedNote"]);
+    const after = fake.snapshot();
+    expect(cell(after.cells, "Headcount")).toMatchObject({ row: head.row, col: head.col });
+    expect(cell(after.cells, "Reset inputs")).toMatchObject({ row: reset.row, col: reset.col });
+    expect(after.cells.some((item) => item.text === "60000")).toBe(true);
+    expect(after.cells.some((item) => item.text === "Monthly burn")).toBe(true);
+    expect(after.charts.map((chart) => chart.type)).toEqual(["BarClustered"]);
+    expect(session.program()).toContain('Chart("bar"');
+  });
+
+  it("sets a value and runs a mutation from cell buttons", async () => {
+    const fake = createFakeExcel();
+    const session = createSession(fake, { intervalMs: 0 });
+    await session.replay([
+      '$headcount = 8\nroot = Sheet("S", [count, bump, save, note])\ncount = Metric("Headcount", $headcount)\nbump = Button("Add one", @Set($headcount, $headcount + 1))\nsaved = Mutation("save_budget", { headcount: $headcount })\nsave = Button("Save", @Run(saved))\nnote = Text(saved.status)\n',
+    ]);
+    const add = cell(fake.snapshot().cells, "Add one");
+    fake.triggerSelection(toA1(add.row, add.col));
+    await session.idle();
+    expect(fake.snapshot().cells.some((item) => item.text === "9")).toBe(true);
+    const save = cell(fake.snapshot().cells, "Save");
+    fake.triggerSelection(toA1(save.row, save.col));
+    await session.idle();
+    expect(fake.snapshot().cells.some((item) => item.text === "success")).toBe(true);
+  });
+
   it("resets the budget inputs from the Reset button", async () => {
     const fake = createFakeExcel();
     const session = createSession(fake, { intervalMs: 0 });

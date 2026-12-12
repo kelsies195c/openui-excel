@@ -20,7 +20,7 @@ You need Excel on the web (a Microsoft account is enough) and a place that serve
 
    `manifest.xml` at the repo root is rewritten from `manifest.template.xml`. The default origin is `https://localhost:3000`.
 4. In Excel on the web: **Insert → Add-ins → Upload My Add-in**, and choose `manifest.xml`.
-5. Open the **OpenUI for Excel** task pane. Click **SaaS metrics**, **Sales**, **Budget**, or **Your data**. No API key is required. The program streams onto the sheet. **Your data** writes a sample `Data` sheet and draws the dashboard on a new `OpenUI` sheet.
+5. Open the **OpenUI for Excel** task pane. Click **SaaS metrics**, **Sales**, **Budget**, or **Your data**. No API key is required. The program streams onto the sheet. **Your data** writes a sample `Data` sheet and draws the dashboard on a new `OpenUI` sheet. **Edit** applies a recorded change to Budget: the chart becomes a bar chart and a burn metric appears, and the rest of the sheet stays where it is. A later prompt edits the program already on the sheet instead of redrawing it.
 
 The demos are `demos/saas.oui`, `demos/sales.oui`, `demos/budget.oui`, and `demos/orders.oui`. Each file is a JSON array of OpenUI chunks, replayed over about seven seconds so the sheet fills in as the program arrives.
 

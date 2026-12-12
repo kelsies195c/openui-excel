@@ -1,6 +1,7 @@
 import saas from "../../demos/saas.oui?raw";
 import sales from "../../demos/sales.oui?raw";
 import budget from "../../demos/budget.oui?raw";
+import budgetEdit from "../../demos/budget-edit.oui?raw";
 import orders from "../../demos/orders.oui?raw";
 import prompt from "../library/system-prompt.txt?raw";
 import { officeHost } from "../office/excel";
@@ -10,7 +11,7 @@ import { describeError } from "../office/apply";
 import { selectionBrief } from "../runtime/range-shape";
 import { createSession, type FrameInfo, type Session } from "../runtime/session";
 import { replayGap } from "./replay";
-import { healRequest, programText, streamChat, type ChatMessage } from "./stream";
+import { followUpPrompt, healRequest, openExternal, programText, streamChat, type ChatMessage } from "./stream";
 import "./pane.css";
 
 const DEMOS: Record<string, string> = { saas, sales, budget, orders };
@@ -33,7 +34,7 @@ let frames: FrameInfo[] = [];
 /** Timings of the last run, for anyone looking at the pane from devtools. */
 declare global {
   interface Window {
-    openuiRun?: { demo: string; ms: number; frames: FrameInfo[]; error?: string };
+    openuiRun?: { demo: string; ms: number; frames: FrameInfo[]; error?: string; changed?: string[] };
   }
 }
 
@@ -63,6 +64,11 @@ function boot(): void {
     button.addEventListener("click", () => void (id === "orders" ? playOrders() : play(id)));
     demos.append(button);
   }
+  const edit = document.createElement("button");
+  edit.type = "button";
+  edit.textContent = "Edit";
+  edit.addEventListener("click", () => void playEdit());
+  demos.append(edit);
 
   const ask = document.createElement("label");
   ask.textContent = "What should the sheet show?";
@@ -165,10 +171,24 @@ function setBusy(value: boolean): void {
   });
 }
 
-function writeStream(text: string): void {
+function writeStream(text: string, changed: string[] = []): void {
   const stream = document.getElementById("stream");
   if (!stream) return;
-  stream.textContent = text;
+  const marked = new Set(changed);
+  if (marked.size === 0) {
+    stream.textContent = text;
+  } else {
+    stream.replaceChildren();
+    let active = false;
+    for (const line of text.split("\n")) {
+      const match = /^(\$?[A-Za-z_][\w]*)\s*=/.exec(line);
+      if (match) active = marked.has(match[1]);
+      const span = document.createElement("span");
+      if (active) span.className = "changed";
+      span.textContent = `${line}\n`;
+      stream.append(span);
+    }
+  }
   stream.scrollTop = stream.scrollHeight;
 }
 
@@ -193,7 +213,8 @@ function openSession(sheetName?: string): Session | null {
       setStatus(`Excel refused a frame: ${message}. Redrawing.`, true);
     },
     onAction(event) {
-      if (event.type === "open_url" && event.params.url) window.open(String(event.params.url), "_blank", "noopener");
+      if (event.type === "open_url" && event.params.url) openExternal(String(event.params.url));
+      else if (event.type === "continue_conversation" && event.humanFriendlyMessage) void askModel(event.humanFriendlyMessage);
       else if (event.humanFriendlyMessage) setStatus(event.humanFriendlyMessage);
     },
   });
@@ -289,6 +310,34 @@ async function playOrders(): Promise<void> {
   }
 }
 
+/** Apply the recorded Budget edit without calling the model. Plays Budget first when that sheet is not up. */
+async function playEdit(): Promise<void> {
+  if (busy) return;
+  if (!excelHost()) {
+    setStatus("Open this add-in in Excel to draw on the sheet.");
+    return;
+  }
+  if (!session?.program().includes('Sheet("Budget planner"')) await play("budget");
+  const live = session;
+  if (!live?.program().includes('Sheet("Budget planner"')) return;
+  setBusy(true);
+  frames = [];
+  const started = Date.now();
+  try {
+    const changed = await live.applyPatch(budgetEdit);
+    writeStream(live.program(), changed);
+    const seconds = ((Date.now() - started) / 1000).toFixed(1);
+    setStatus(changed.length ? `Changed ${changed.join(", ")} in ${seconds} s.` : `No statements changed (${seconds} s).`);
+    window.openuiRun = { demo: "edit", ms: Date.now() - started, frames, changed };
+  } catch (error) {
+    const message = describeError(error);
+    window.openuiRun = { demo: "edit", ms: Date.now() - started, frames, error: message };
+    setStatus(`Excel error: ${message}`, true);
+  } finally {
+    setBusy(false);
+  }
+}
+
 async function askModel(text: string): Promise<void> {
   if (busy) return;
   const request = text.trim();
@@ -315,6 +364,8 @@ async function askModel(text: string): Promise<void> {
     if (brief) {
       note = selectionBrief(brief);
       live = openSession(await nextDashboardSheet(host));
+    } else if (session?.program().trim()) {
+      live = session;
     } else {
       live = openSession();
     }
@@ -327,13 +378,25 @@ async function askModel(text: string): Promise<void> {
     setBusy(false);
     return;
   }
+  const followUp = !note && live.program().trim().length > 0;
   const messages: ChatMessage[] = [
     { role: "system", content: prompt },
-    { role: "user", content: note ? `${request}\n\n${note}` : request },
+    { role: "user", content: followUp ? followUpPrompt(request, live.program()) : note ? `${request}\n\n${note}` : request },
   ];
   const started = Date.now();
   frames = [];
   try {
+    if (followUp) {
+      setStatus("Editing the sheet.");
+      const patch = await collectText(chatInput(settings, messages));
+      const changed = await live.applyPatch(patch);
+      await live.idle();
+      writeStream(live.program(), changed);
+      const seconds = ((Date.now() - started) / 1000).toFixed(1);
+      setStatus(changed.length ? `Changed ${changed.join(", ")} in ${seconds} s.` : `No statements changed (${seconds} s).`);
+      window.openuiRun = { demo: "model", ms: Date.now() - started, frames, changed };
+      return;
+    }
     setStatus("Streaming onto the sheet.");
     await live.begin();
     const program = await feedProgram(live, chatInput(settings, messages));
@@ -349,8 +412,8 @@ async function askModel(text: string): Promise<void> {
         },
       );
       const cleaned = programText(patch || patchRaw, true);
-      writeStream(`${program}\n${cleaned}`);
-      await live.applyPatch(cleaned);
+      const changed = await live.applyPatch(cleaned);
+      writeStream(live.program(), changed);
     }
     await live.idle();
     const seconds = ((Date.now() - started) / 1000).toFixed(1);
@@ -370,6 +433,16 @@ function chatInput(settings: Settings, messages: ChatMessage[]) {
   const base = settings.baseUrl.replace(/\/$/, "");
   const url = base.endsWith("/chat/completions") ? base : `${base}/chat/completions`;
   return { url, apiKey: settings.apiKey, model: settings.model, messages };
+}
+
+/** Collect a patch. It is applied once, so unchanged objects are not redrawn statement by statement. */
+async function collectText(input: ReturnType<typeof chatInput>): Promise<string> {
+  let raw = "";
+  await streamChat(input, async (delta) => {
+    raw += delta;
+    writeStream(programText(raw, false));
+  });
+  return programText(raw, true);
 }
 
 /** One statement at a time, even when the model sends the program in a burst. */

@@ -1,0 +1,7 @@
+chart = Chart("bar", "Cash", labels, [{ name: "Cash", values: [$cash, $cash - $spend, $cash - $spend * 2, $cash - $spend * 3, $cash - $spend * 4, $cash - $spend * 5] }])
+root = Sheet("Budget planner", [inputs, actions, summary, chart, burn, bump, save, savedNote])
+burn = Metric("Monthly burn", $spend)
+bump = Button("Add one", @Set($headcount, $headcount + 1), "secondary")
+saved = Mutation("save_budget", { headcount: $headcount, spend: $spend, cash: $cash })
+save = Button("Save", @Run(saved))
+savedNote = Text(saved.status)

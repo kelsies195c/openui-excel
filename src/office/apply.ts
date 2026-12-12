@@ -56,10 +56,17 @@ export async function resetSheet(host: ExcelHost, sheetName?: string): Promise<s
       if (tag === "openui" && owner === sheet.name) rows = Number(count) || 0;
     }
 
+    const hadOwn =
+      sheet.tables.items.some((table) => table.name.startsWith(PREFIX)) ||
+      sheet.charts.items.some((chart) => chart.name.startsWith(PREFIX));
     for (const table of sheet.tables.items) if (table.name.startsWith(PREFIX)) table.delete();
     for (const chart of sheet.charts.items) if (chart.name.startsWith(PREFIX)) chart.delete();
-    if (rows > 0) {
-      const region = rangeOf(sheet, 0, 0, rows, theme.cols);
+    // The helper sheet remembers one owner. After a draw on another sheet that memory no longer
+    // names this one, but its charts are still here. Clear the grid so the next program is not
+    // written on top of the last one.
+    const height = rows > 0 ? rows : hadOwn ? 200 : 0;
+    if (height > 0) {
+      const region = rangeOf(sheet, 0, 0, height, theme.cols);
       region.unmerge();
       region.clear();
       region.dataValidation.clear();
