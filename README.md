@@ -1,5 +1,7 @@
 # OpenUI for Excel
 
+**Try it in your browser: [openui-excel.pages.dev/playground](https://openui-excel.pages.dev/playground)** · **Demo video (67 s): [YouTube](https://youtu.be/1sF4KvXBeBc)** · Run it in real Excel: [openui-excel.pages.dev](https://openui-excel.pages.dev)
+
 **The sheet is the interface.** OpenUI Lang describes a user interface as data. This add-in renders it as native Excel objects: cells, merges, number formats, Excel Tables, charts, data validation, and live formulas. The task pane is a thin console. What a person uses is the worksheet.
 
 - **Streams visibly.** A model (or a recorded demo) streams OpenUI Lang and the sheet builds up statement by statement, with grey placeholders for what has not arrived.
