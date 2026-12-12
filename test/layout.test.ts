@@ -6,6 +6,7 @@ import {
   type ParseResult,
 } from "@openuidev/lang-core";
 import { describe, expect, it } from "vitest";
+import type { Op } from "../src/render/ops";
 import { theme } from "../src/render/theme";
 import { excelLibrary } from "../src/library/excel";
 import { renderTree } from "../src/render/layout";
@@ -187,6 +188,15 @@ describe("tables and charts", () => {
 });
 
 describe("op diff", () => {
+  it("clears a placeholder's fill across its merge when the real value arrives", () => {
+    const before: Op[] = [
+      { kind: "cell", row: 3, col: 0, value: "…", fill: "#EEEEEE" },
+      { kind: "merge", row: 3, col: 0, rows: 1, cols: 3 },
+    ];
+    const after: Op[] = [{ kind: "cell", row: 3, col: 0, value: 40 }, { kind: "merge", row: 3, col: 0, rows: 1, cols: 3 }];
+    expect(diffOps(before, after).removed).toContainEqual({ kind: "fill", row: 3, col: 0, rows: 1, cols: 3, color: "#EEEEEE" });
+  });
+
   it("emits only the cell that changed", () => {
     const before = draw('root = Stack([a, b])\na = Text("One")\nb = Text("Two")');
     const after = draw('root = Stack([a, b])\na = Text("One")\nb = Text("Three")');

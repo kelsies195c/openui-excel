@@ -203,6 +203,13 @@ export function diffOps(prev: Op[], next: Op[]): OpDiff {
       updated.push(nextOp);
       // The previous rectangle can be taller than the replacement. Drop it so leftover rows go away.
       if (op.kind === "table") removed.push(op);
+      // A cell that loses its fill (a placeholder that became a metric) must lose the color too,
+      // across the merge it had: writing a cell without a fill leaves the old one.
+      if (op.kind === "cell" && nextOp.kind === "cell" && op.fill && !nextOp.fill) {
+        const merge = prev.find((item) => item.kind === "merge" && item.row === op.row && item.col === op.col);
+        const cols = merge && merge.kind === "merge" ? merge.cols : 1;
+        removed.push({ kind: "fill", row: op.row, col: op.col, rows: 1, cols, color: op.fill });
+      }
     }
   }
   for (const [key, op] of after) {
