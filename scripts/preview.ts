@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 import { previewHtml } from "../src/render/preview-html";
 import type { SheetSnapshot } from "../src/render/snapshot";
 import { createSession } from "../src/runtime/session";
-import { createFakeExcel } from "../test/fake-excel";
+import { createFakeExcel } from "../src/office/fake-excel";
 
 // Path to playwright/index.mjs; without it the preview writes HTML only.
 const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE ?? "";
