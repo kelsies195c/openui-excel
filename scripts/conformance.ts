@@ -21,6 +21,8 @@ import {
   type ParseResult,
 } from "@openuidev/lang-core";
 import { createFixtureLibrary, fixturesDir, loadFixtureSpec } from "../src/library/fixture";
+import { cellConflicts } from "../src/render/ops";
+import { renderTree } from "../src/render/layout";
 
 type Dict = Record<string, unknown>;
 
@@ -203,8 +205,33 @@ function cases(area: string): string[] {
     .sort();
 }
 
+function finalResult(files: Record<string, string>): ParseResult {
+  if (files["chunks.json"]) return parse((JSON.parse(files["chunks.json"]) as string[]).join(""));
+  if (files["patch.oui"] !== undefined) return parse(mergeStatements(files["input.oui"], files["patch.oui"]));
+  return parse(files["input.oui"]);
+}
+
+/** Every rendered fixture with a root must layout without unknown components or overlap. */
+function rendererDiffs(files: Record<string, string>): string[] {
+  if (files["validation.json"]) return [];
+  const expected = JSON.parse(files["expected.json"]) as Dict;
+  if (expected.root == null) return [];
+  try {
+    const rendered = renderTree(evaluateResult(finalResult(files)).tree);
+    const diffs: string[] = [];
+    if (rendered.unknown.length) diffs.push(`unknown ${rendered.unknown.join(", ")}`);
+    const overlap = cellConflicts(rendered.ops);
+    if (overlap.length) diffs.push(`overlap ${overlap.slice(0, 4).join("; ")}`);
+    return diffs;
+  } catch (error) {
+    return [`threw ${error instanceof Error ? error.message : String(error)}`];
+  }
+}
+
 let failed = 0;
 let passed = 0;
+let rendererPass = 0;
+let rendererFail = 0;
 for (const area of areas()) {
   let areaPass = 0;
   let areaFail = 0;
@@ -215,7 +242,15 @@ for (const area of areas()) {
       readdirSync(folder).map((file) => [file, readFileSync(join(folder, file), "utf8")]),
     );
     const diffs = files["validation.json"] ? runValidation(files) : runProgram(id, files);
-    if (diffs.length) {
+    const rendered = rendererDiffs(files);
+    if (rendered.length) {
+      rendererFail += 1;
+      console.error(`FAIL render ${id}`);
+      for (const diff of rendered) console.error(`  ${diff}`);
+    } else if (!files["validation.json"] && (JSON.parse(files["expected.json"]) as Dict).root != null) {
+      rendererPass += 1;
+    }
+    if (diffs.length || rendered.length) {
       areaFail += 1;
       failed += 1;
       console.error(`FAIL ${id}`);
@@ -229,4 +264,5 @@ for (const area of areas()) {
 }
 
 console.log(`total: ${passed} pass, ${failed} fail`);
-if (failed) process.exit(1);
+console.log(`renderer: ${rendererPass} pass, ${rendererFail} fail`);
+if (failed || rendererFail) process.exit(1);

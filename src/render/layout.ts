@@ -1,0 +1,607 @@
+import { isReactiveAssign } from "@openuidev/lang-core";
+import {
+  cellConflicts,
+  type Anchor,
+  type BindingOp,
+  type CellOp,
+  type ChartOp,
+  type FontStyle,
+  type Op,
+  type RenderResult,
+  type TableOp,
+} from "./ops";
+import { metricStyle, theme, type TagColor } from "./theme";
+
+interface El {
+  type: "element";
+  typeName: string;
+  statementId?: string;
+  props: Record<string, unknown>;
+}
+
+const KNOWN = new Set([
+  "Stack",
+  "Card",
+  "Text",
+  "Tag",
+  "Metric",
+  "Button",
+  "Form",
+  "Input",
+  "Select",
+  "SelectItem",
+  "Table",
+  "Col",
+  "Chart",
+  "Sheet",
+]);
+
+export interface RenderOptions {
+  /** Current `$` state. Bound inputs show these values. */
+  state?: Record<string, unknown>;
+}
+
+interface Ctx {
+  ops: Op[];
+  unknown: string[];
+  anchors: Record<string, Anchor>;
+  form?: string;
+  state: Record<string, unknown>;
+}
+
+function isEl(value: unknown): value is El {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const node = value as El;
+  return node.type === "element" && typeof node.typeName === "string" && !!node.props;
+}
+
+function list(value: unknown): unknown[] {
+  return Array.isArray(value) ? value : [];
+}
+
+function text(value: unknown): string {
+  if (value == null) return "";
+  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
+    return String(value);
+  }
+  return "";
+}
+
+function num(value: unknown): number | null {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "string" && value.trim() && Number.isFinite(Number(value))) return Number(value);
+  return null;
+}
+
+function font(partial: FontStyle): FontStyle {
+  return { name: theme.font, ...partial };
+}
+
+function cell(op: CellOp, ctx: Ctx): void {
+  ctx.ops.push(op);
+}
+
+function paintAnchor(el: El, row: number, col: number, cols: number, height: number, ctx: Ctx): void {
+  if (!el.statementId || ctx.anchors[el.statementId]) return;
+  ctx.anchors[el.statementId] = { row, col, rows: height, cols };
+}
+
+/** Row pitch taken from the first child and then reused, so later siblings cannot shrink it. */
+function slotWidth(first: unknown, cols: number): number {
+  const width = intrinsic(first);
+  return Math.max(1, Math.min(width, cols));
+}
+
+function intrinsic(node: unknown): number {
+  if (!isEl(node)) return theme.rowSlot;
+  switch (node.typeName) {
+    case "Tag":
+      return 2;
+    case "Metric":
+    case "Button":
+      return 3;
+    case "Text":
+    case "Input":
+    case "Select":
+      return 4;
+    case "Card":
+    case "Chart":
+    case "Form":
+    case "Stack":
+      return 6;
+    case "Table":
+    case "Sheet":
+      return theme.cols;
+    default:
+      return theme.rowSlot;
+  }
+}
+
+function placeholder(row: number, col: number, cols: number, ctx: Ctx): number {
+  cell(
+    {
+      kind: "cell",
+      row,
+      col,
+      value: "…",
+      fill: theme.colors.placeholder,
+      font: font({ color: theme.colors.placeholderInk, italic: true, size: theme.size.body }),
+      align: "left",
+    },
+    ctx,
+  );
+  if (cols > 1) ctx.ops.push({ kind: "merge", row, col, rows: 1, cols });
+  return 1;
+}
+
+function layoutColumn(children: unknown[], row: number, col: number, cols: number, ctx: Ctx): number {
+  let y = row;
+  for (let i = 0; i < children.length; i++) {
+    const height = paint(children[i], y, col, cols, ctx);
+    y += height;
+    if (i < children.length - 1 && height > 0) y += theme.gap;
+  }
+  return y - row;
+}
+
+function layoutRow(children: unknown[], row: number, col: number, cols: number, ctx: Ctx): number {
+  const slot = slotWidth(children[0], cols);
+  let x = col;
+  let y = row;
+  let band = 0;
+  let used = 0;
+  const wrap = () => {
+    y += band;
+    used += band;
+    x = col;
+    band = 0;
+  };
+  for (const child of children) {
+    if (x > col && x + slot > col + cols) wrap();
+    const height = paint(child, y, x, slot, ctx);
+    band = Math.max(band, height);
+    x += slot;
+  }
+  return used + band;
+}
+
+function paint(node: unknown, row: number, col: number, cols: number, ctx: Ctx): number {
+  if (node == null) return placeholder(row, col, cols, ctx);
+  if (!isEl(node)) return placeholder(row, col, cols, ctx);
+  if (!KNOWN.has(node.typeName)) {
+    ctx.unknown.push(node.typeName);
+    return placeholder(row, col, cols, ctx);
+  }
+  const height = paintKnown(node, row, col, cols, ctx);
+  paintAnchor(node, row, col, cols, height, ctx);
+  return height;
+}
+
+function paintKnown(node: El, row: number, col: number, cols: number, ctx: Ctx): number {
+  switch (node.typeName) {
+    case "Sheet":
+      return paintSheet(node, row, col, cols, ctx);
+    case "Stack":
+      return node.props.direction === "row"
+        ? layoutRow(list(node.props.children), row, col, cols, ctx)
+        : layoutColumn(list(node.props.children), row, col, cols, ctx);
+    case "Card":
+      return paintCard(node, row, col, cols, ctx);
+    case "Form":
+      return paintForm(node, row, col, cols, ctx);
+    case "Text":
+      return paintText(node, row, col, cols, ctx);
+    case "Tag":
+      return paintTag(node, row, col, cols, ctx);
+    case "Metric":
+      return paintMetric(node, row, col, cols, ctx);
+    case "Button":
+      return paintButton(node, row, col, cols, ctx);
+    case "Input":
+      return paintInput(node, row, col, cols, ctx);
+    case "Select":
+      return paintSelect(node, row, col, cols, ctx);
+    case "SelectItem":
+      return paintTag(
+        { ...node, props: { text: text(node.props.label || node.props.value), color: "gray" } },
+        row,
+        col,
+        cols,
+        ctx,
+      );
+    case "Table":
+      return paintTable(node, row, col, cols, ctx);
+    case "Col":
+      return paintText(
+        { ...node, props: { text: text(node.props.label), variant: "body" } },
+        row,
+        col,
+        cols,
+        ctx,
+      );
+    case "Chart":
+      return paintChart(node, row, col, cols, ctx);
+    default:
+      return placeholder(row, col, cols, ctx);
+  }
+}
+
+function paintSheet(node: El, row: number, col: number, cols: number, ctx: Ctx): number {
+  const title = text(node.props.title);
+  cell(
+    {
+      kind: "cell",
+      row,
+      col,
+      value: title,
+      font: font({ bold: true, size: theme.size.title, color: theme.colors.ink }),
+      align: "left",
+    },
+    ctx,
+  );
+  ctx.ops.push({ kind: "rowHeight", row, height: 28 });
+  if (cols > 1) ctx.ops.push({ kind: "merge", row, col, rows: 1, cols });
+  ctx.ops.push({ kind: "border", row, col, rows: 1, cols, color: theme.colors.line });
+  const body = layoutColumn(list(node.props.children), row + 2, col, cols, ctx);
+  return 2 + body;
+}
+
+function paintCard(node: El, row: number, col: number, cols: number, ctx: Ctx): number {
+  cell(
+    {
+      kind: "cell",
+      row,
+      col,
+      value: text(node.props.title),
+      fill: theme.colors.card,
+      font: font({ bold: true, size: theme.size.body, color: theme.colors.ink }),
+    },
+    ctx,
+  );
+  if (cols > 1) ctx.ops.push({ kind: "merge", row, col, rows: 1, cols });
+  const body = layoutColumn(list(node.props.children), row + 1, col, cols, ctx);
+  const rows = 1 + body;
+  ctx.ops.push({ kind: "border", row, col, rows, cols, color: theme.colors.line });
+  return rows;
+}
+
+function paintForm(node: El, row: number, col: number, cols: number, ctx: Ctx): number {
+  const form = text(node.props.name);
+  cell(
+    {
+      kind: "cell",
+      row,
+      col,
+      value: form,
+      font: font({ bold: true, size: theme.size.label, color: theme.colors.label }),
+    },
+    ctx,
+  );
+  if (cols > 1) ctx.ops.push({ kind: "merge", row, col, rows: 1, cols });
+  const previous = ctx.form;
+  ctx.form = form || previous;
+  const body = layoutColumn(list(node.props.children), row + 1, col, cols, ctx);
+  ctx.form = previous;
+  const rows = 1 + body;
+  ctx.ops.push({ kind: "border", row, col, rows, cols, color: theme.colors.line });
+  return rows;
+}
+
+function paintText(node: El, row: number, col: number, cols: number, ctx: Ctx): number {
+  const heading = node.props.variant === "heading";
+  const rows = heading ? 2 : 1;
+  cell(
+    {
+      kind: "cell",
+      row,
+      col,
+      value: text(node.props.text),
+      font: font({
+        bold: heading,
+        size: heading ? theme.size.heading : theme.size.body,
+        color: theme.colors.ink,
+      }),
+      wrap: true,
+    },
+    ctx,
+  );
+  if (heading) ctx.ops.push({ kind: "rowHeight", row, height: 24 });
+  if (cols > 1 || rows > 1) ctx.ops.push({ kind: "merge", row, col, rows, cols });
+  return rows;
+}
+
+function paintTag(node: El, row: number, col: number, cols: number, ctx: Ctx): number {
+  const color = (node.props.color as TagColor) || "gray";
+  const swatch = theme.colors.tag[color] ?? theme.colors.tag.gray;
+  cell(
+    {
+      kind: "cell",
+      row,
+      col,
+      value: text(node.props.text),
+      fill: swatch.fill,
+      font: font({ bold: true, size: theme.size.tag, color: swatch.ink }),
+      align: "center",
+    },
+    ctx,
+  );
+  if (cols > 1) ctx.ops.push({ kind: "merge", row, col, rows: 1, cols });
+  return 1;
+}
+
+function paintMetric(node: El, row: number, col: number, cols: number, ctx: Ctx): number {
+  const label = text(node.props.label);
+  const value = num(node.props.value);
+  const style = metricStyle(label, value ?? 0);
+  cell(
+    {
+      kind: "cell",
+      row,
+      col,
+      value: label,
+      font: font({ size: theme.size.label, color: theme.colors.label }),
+    },
+    ctx,
+  );
+  cell(
+    {
+      kind: "cell",
+      row: row + 1,
+      col,
+      value: value ?? null,
+      numFmt: value == null ? undefined : style.numFmt,
+      font: font({ bold: true, size: theme.size.metric, color: style.color }),
+    },
+    ctx,
+  );
+  ctx.ops.push({ kind: "rowHeight", row: row + 1, height: 30 });
+  if (cols > 1) {
+    ctx.ops.push({ kind: "merge", row, col, rows: 1, cols });
+    ctx.ops.push({ kind: "merge", row: row + 1, col, rows: 1, cols });
+  }
+  return 3;
+}
+
+function paintButton(node: El, row: number, col: number, cols: number, ctx: Ctx): number {
+  const primary = node.props.variant !== "secondary";
+  const label = text(node.props.label);
+  cell(
+    {
+      kind: "cell",
+      row,
+      col,
+      value: label,
+      fill: primary ? theme.colors.accent : theme.colors.paper,
+      font: font({
+        bold: true,
+        size: theme.size.body,
+        color: primary ? theme.colors.accentInk : theme.colors.accent,
+      }),
+      align: "center",
+    },
+    ctx,
+  );
+  if (cols > 1) ctx.ops.push({ kind: "merge", row, col, rows: 1, cols });
+  ctx.ops.push({ kind: "border", row, col, rows: 1, cols, color: theme.colors.accent });
+  if (node.statementId) {
+    ctx.ops.push({
+      kind: "button",
+      statementId: node.statementId,
+      row,
+      col,
+      rows: 1,
+      cols,
+      label,
+      action: node.props.action ?? node.props.share ?? null,
+    });
+  }
+  return 1;
+}
+
+function boundValue(value: unknown, ctx: Ctx): unknown {
+  if (!isReactiveAssign(value)) return value;
+  return ctx.state[value.target];
+}
+
+function paintInput(node: El, row: number, col: number, cols: number, ctx: Ctx): number {
+  const field = text(node.props.name);
+  cell(
+    {
+      kind: "cell",
+      row,
+      col,
+      value: field,
+      font: font({ size: theme.size.label, color: theme.colors.label }),
+    },
+    ctx,
+  );
+  const raw = boundValue(node.props.value, ctx);
+  const empty = raw == null || raw === "";
+  const shown = empty ? text(node.props.placeholder) : raw;
+  const asNumber = num(shown);
+  cell(
+    {
+      kind: "cell",
+      row: row + 1,
+      col,
+      value: asNumber ?? text(shown),
+      fill: theme.colors.input,
+      font: font({
+        size: theme.size.body,
+        color: empty ? theme.colors.placeholderInk : theme.colors.ink,
+        italic: empty,
+      }),
+    },
+    ctx,
+  );
+  if (cols > 1) {
+    ctx.ops.push({ kind: "merge", row, col, rows: 1, cols });
+    ctx.ops.push({ kind: "merge", row: row + 1, col, rows: 1, cols });
+  }
+  ctx.ops.push({ kind: "border", row: row + 1, col, rows: 1, cols, color: theme.colors.line });
+  rememberBinding(node, row + 1, col, "input", ctx);
+  return 2;
+}
+
+function paintSelect(node: El, row: number, col: number, cols: number, ctx: Ctx): number {
+  const field = text(node.props.name);
+  const options = list(node.props.items).flatMap((item) => {
+    if (!isEl(item) || item.typeName !== "SelectItem") {
+      if (isEl(item) && !KNOWN.has(item.typeName)) ctx.unknown.push(item.typeName);
+      return [];
+    }
+    return [{ value: text(item.props.value), label: text(item.props.label || item.props.value) }];
+  });
+  cell(
+    {
+      kind: "cell",
+      row,
+      col,
+      value: field,
+      font: font({ size: theme.size.label, color: theme.colors.label }),
+    },
+    ctx,
+  );
+  const current = text(boundValue(node.props.value, ctx));
+  const match = options.find((option) => option.value === current);
+  cell(
+    {
+      kind: "cell",
+      row: row + 1,
+      col,
+      value: match?.label || current,
+      fill: theme.colors.card,
+      font: font({ size: theme.size.body, color: theme.colors.ink }),
+    },
+    ctx,
+  );
+  if (cols > 1) {
+    ctx.ops.push({ kind: "merge", row, col, rows: 1, cols });
+    ctx.ops.push({ kind: "merge", row: row + 1, col, rows: 1, cols });
+  }
+  ctx.ops.push({
+    kind: "validation",
+    row: row + 1,
+    col,
+    list: options.map((option) => option.label),
+  });
+  rememberBinding(node, row + 1, col, "select", ctx, options);
+  return 2;
+}
+
+function rememberBinding(
+  node: El,
+  row: number,
+  col: number,
+  control: BindingOp["control"],
+  ctx: Ctx,
+  options?: { value: string; label: string }[],
+): void {
+  if (!node.statementId || !isReactiveAssign(node.props.value)) return;
+  ctx.ops.push({
+    kind: "binding",
+    statementId: node.statementId,
+    row,
+    col,
+    target: node.props.value.target,
+    field: text(node.props.name),
+    form: ctx.form,
+    control,
+    options,
+  });
+}
+
+function scalar(value: unknown): string | number | boolean | null {
+  if (value == null) return null;
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "boolean" || typeof value === "string") return value;
+  if (typeof value === "object") return JSON.stringify(value);
+  return String(value);
+}
+
+function paintTable(node: El, row: number, col: number, _cols: number, ctx: Ctx): number {
+  const columns = list(node.props.columns).flatMap((item) => {
+    if (!isEl(item) || item.typeName !== "Col") {
+      if (isEl(item) && !KNOWN.has(item.typeName)) ctx.unknown.push(item.typeName);
+      return [];
+    }
+    return [{ label: text(item.props.label), data: list(item.props.data).map(scalar) }];
+  });
+  const height = Math.max(0, ...columns.map((column) => column.data.length));
+  const headers = columns.length ? columns.map((column) => column.label) : [" "];
+  const rows = Array.from({ length: height }, (_, index) =>
+    columns.map((column) => column.data[index] ?? null),
+  );
+  const numeric = columns.map(
+    (column) => column.data.length > 0 && column.data.every((value) => typeof value === "number"),
+  );
+  const totals = numeric.some(Boolean);
+  const name = tableName(node.statementId);
+  const table: TableOp = { kind: "table", name, row, col, headers, rows, totals, numeric };
+  ctx.ops.push(table);
+  return 1 + rows.length + (totals ? 1 : 0);
+}
+
+function tableName(statementId: string | undefined): string {
+  const raw = (statementId || "table").replace(/[^A-Za-z0-9_]/g, "");
+  const base = raw || "table";
+  return `OpenUI_${base}`;
+}
+
+function paintChart(node: El, row: number, col: number, cols: number, ctx: Ctx): number {
+  const chartType = node.props.type;
+  const type = isChartType(chartType) ? chartType : "column";
+  const labels = list(node.props.labels).map((label) => text(label));
+  const series = seriesOf(node.props.series, text(node.props.title) || "Series");
+  const rows = 12;
+  const chart: ChartOp = {
+    kind: "chart",
+    id: node.statementId || `chart_${row}_${col}`,
+    chartType: type,
+    title: text(node.props.title),
+    row,
+    col,
+    rows,
+    cols,
+    labels,
+    series,
+  };
+  ctx.ops.push(chart);
+  return rows;
+}
+
+function isChartType(value: unknown): value is ChartOp["chartType"] {
+  return value === "bar" || value === "column" || value === "line" || value === "area" || value === "pie" || value === "donut";
+}
+
+function seriesOf(value: unknown, fallback: string): ChartOp["series"] {
+  if (!Array.isArray(value)) return [];
+  if (value.every((item) => typeof item === "number")) {
+    return [{ name: fallback, values: value as number[] }];
+  }
+  return value.map((item, index) => {
+    if (!item || typeof item !== "object") return { name: `Series ${index + 1}`, values: [] };
+    const record = item as { name?: unknown; values?: unknown; data?: unknown };
+    const numbers = Array.isArray(record.values) ? record.values : record.data;
+    return {
+      name: text(record.name) || `Series ${index + 1}`,
+      values: Array.isArray(numbers) ? numbers.map((entry) => num(entry) ?? 0) : [],
+    };
+  });
+}
+
+export function renderTree(root: unknown, options: RenderOptions = {}): RenderResult {
+  const ctx: Ctx = { ops: [], unknown: [], anchors: {}, state: options.state ?? {} };
+  ctx.ops.push({ kind: "columns", count: theme.cols, width: theme.colWidth });
+  ctx.ops.push({ kind: "gridlines", hide: true });
+  if (root == null) return { ops: ctx.ops, region: { rows: 0, cols: theme.cols }, unknown: [], anchors: {} };
+  const rows = paint(root, 0, 0, theme.cols, ctx);
+  return {
+    ops: ctx.ops,
+    region: { rows, cols: theme.cols },
+    unknown: ctx.unknown,
+    anchors: ctx.anchors,
+  };
+}
+
+export { cellConflicts };
