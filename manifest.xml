@@ -14,7 +14,6 @@
   <SupportUrl DefaultValue="https://github.com/kelsies195c/openui-excel"/>
   <AppDomains>
     <AppDomain>https://localhost:3000</AppDomain>
-    <AppDomain>https://openui-excel.pages.dev</AppDomain>
   </AppDomains>
   <Hosts>
     <Host Name="Workbook"/>

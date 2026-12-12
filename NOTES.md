@@ -29,7 +29,7 @@ The fake workbook in `test/fake-excel.ts` was updated with what Excel did: the d
 
 ## HTTPS and certificates
 
-`office-addin-dev-certs install` was not run. The task forbids it because it installs a system CA. The dev server is Vite over plain HTTP. HTTPS is documented in the README as an origin you already trust, GitHub Pages, or `openui-excel.pages.dev`. Nothing was deployed.
+`office-addin-dev-certs install` was not run. The task forbids it because it installs a system CA. The dev server is Vite over plain HTTP. HTTPS is documented in the README: an origin you already trust, or the hosted copy at `openui-excel.pages.dev`.
 
 ## The model (earlier note; live calls were made later, see STATUS.md)
 
@@ -67,4 +67,4 @@ The "Why not just Copilot?" section and the comparison beat in the story video r
 - **What it does.** Edit mode "can edit your workbook directly": add, rename and delete sheets, modify cell values and ranges, generate data and formulas, create and edit charts, PivotTables and shapes, and "complex, multi-step tasks like reshaping data, merging sheets". Plan mode proposes a plan first; chat mode makes no changes. Edit mode works on Windows, Mac and the web. <https://support.microsoft.com/en-us/office/agent-mode-in-excel-a2fd6fe4-97ac-416b-b89a-22f4d1357c7a>
 - **Your sheets.** Copilot's edits land in the workbook itself ("direct changes to your workbook"; "anyone with access to the file can see those changes"), with undo and version history. The pages do not limit it to sheets it created. (FAQ above.)
 
-What the comparison claims for this add-in, and where it is checked: free Excel on the web with a Microsoft account (Judge quick start); any OpenAI-compatible `chat/completions` endpoint, `qwen3-next-80b-instruct` in `worker/wrangler.toml` and the dev proxy; the model's output is OpenUI Lang parsed and evaluated by lang-core, with no `eval` or `new Function` in `src/`; the source sheet is only read, and `resetSheet` throws `NotOwnedError` for any sheet not in the registry (`src/office/registry.ts`, STATUS.md). The same language has React, Vue, Svelte and Angular renderers upstream (`@openuidev/lang-core` README).
+What the comparison claims for this add-in, and where it is checked: free Excel on the web with a Microsoft account (Judge quick start); any OpenAI-compatible `chat/completions` endpoint, `qwen3-next-80b-instruct` in the hosted proxy's settings and the dev proxy; the model's output is OpenUI Lang parsed and evaluated by lang-core, with no `eval` or `new Function` in `src/`; the source sheet is only read, and `resetSheet` throws `NotOwnedError` for any sheet not in the registry (`src/office/registry.ts`, STATUS.md). The same language has React, Vue, Svelte and Angular renderers upstream (`@openuidev/lang-core` README).

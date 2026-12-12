@@ -12,6 +12,7 @@ export interface Env {
   OPENUI_LLM_API_KEY?: string;
   OPENUI_LLM_MODEL?: string;
   OPENUI_ALLOWED_ORIGIN?: string;
+  ASSETS?: { fetch(request: Request): Promise<Response> };
 }
 
 const limiter = new RateLimit();
@@ -34,7 +35,8 @@ export default {
     const allowed = env.OPENUI_ALLOWED_ORIGIN?.trim() || "";
     const headers = cors(allowed);
     const url = new URL(request.url);
-    if (url.pathname !== "/api/chat") return reply("Not found", 404, headers);
+    // As Pages' _worker.js, every other path is the static task pane.
+    if (url.pathname !== "/api/chat") return env.ASSETS ? env.ASSETS.fetch(request) : reply("Not found", 404, headers);
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers });
     if (request.method !== "POST") return reply("POST only", 405, headers);
     const origin = request.headers.get("Origin");

@@ -28,9 +28,7 @@ The Copilot column comes from Microsoft's own documentation, linked in `NOTES.md
 You need Excel on the web (a Microsoft account is enough) and a place that serves this add-in over HTTPS. Excel refuses a plain HTTP sideload.
 
 1. Build the static task pane: `npm run build`. The files land in `dist/`.
-2. Host `dist/` at an HTTPS origin. Two origins already named in `host.config.json`:
-   - `https://openui-excel.pages.dev` (the hosted site, see `DEPLOY.md`)
-   - GitHub Pages: `https://openui-excel.pages.dev/`
+2. Host `dist/` at an HTTPS origin. The hosted copy is `https://openui-excel.pages.dev` (see `DEPLOY.md`).
 3. Point the manifest at that origin and rebuild it:
 
    ```bash
@@ -45,15 +43,7 @@ The demos are the `.oui` files in `demos/`. Each is a JSON array of OpenUI chunk
 
 To ask a model, type a prompt (or click one of the example chips) and click **Draw on the sheet**. The pane shows where the prompt goes: a new sheet, the selection it will read, or the sheet it will edit. The task pane posts to `/api/chat` on its own origin. In development that route is a Vite proxy: it adds the key from the server environment (`OPENUI_LLM_API_BASE`, `OPENUI_LLM_API_KEY`, `OPENUI_LLM_MODEL`), forces the model, caps `max_tokens`, and streams the response. The key never reaches the browser. **Custom endpoint** is optional, for a base URL and key kept in `localStorage`.
 
-The same proxy is a Cloudflare Worker in `worker/`. It is not deployed from this repo. The key is a Worker secret. The in-memory rate limit (120 requests per IP per hour, with `Retry-After` on a 429) is per isolate, not a global quota. The dev proxy uses the same limit.
-
-```bash
-# from worker/, after filling OPENUI_LLM_API_BASE in wrangler.toml
-npx wrangler secret put OPENUI_LLM_API_KEY
-npx wrangler deploy
-```
-
-Do not run `wrangler login` until you are ready to deploy. CORS allows only `OPENUI_ALLOWED_ORIGIN`.
+The same proxy is `worker/index.ts`. The hosted copy at `https://openui-excel.pages.dev` runs it as the Pages `_worker.js`, on the same origin as the pane, with the key as a Pages secret (see `DEPLOY.md`). The in-memory rate limit (120 requests per IP per hour, with `Retry-After` on a 429) is per isolate, not a global quota. The dev proxy uses the same limit. CORS allows only `OPENUI_ALLOWED_ORIGIN`.
 
 ## Dev setup
 

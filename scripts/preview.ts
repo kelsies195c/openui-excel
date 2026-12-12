@@ -6,7 +6,8 @@ import type { SheetSnapshot } from "../src/render/snapshot";
 import { createSession } from "../src/runtime/session";
 import { createFakeExcel } from "../test/fake-excel";
 
-const PLAYWRIGHT = "playwright";
+// Path to playwright/index.mjs; without it the preview writes HTML only.
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE ?? "";
 
 async function renderDemo(name: string): Promise<string> {
   const chunks = JSON.parse(readFileSync(resolve("demos", `${name}.oui`), "utf8")) as string[];
@@ -35,7 +36,7 @@ interface ShotBrowser {
 }
 
 async function shoot(files: string[]): Promise<void> {
-  if (!existsSync(PLAYWRIGHT)) {
+  if (!PLAYWRIGHT || !existsSync(PLAYWRIGHT)) {
     console.log(`playwright missing at ${PLAYWRIGHT}; HTML only`);
     return;
   }

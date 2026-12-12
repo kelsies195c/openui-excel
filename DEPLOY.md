@@ -1,45 +1,43 @@
 # Deploy
 
-Nothing here has been run. Two pieces go to Cloudflare under `example.com`: the static task pane (Pages) and the model proxy (a Worker on the same hostname, so the pane posts to `/api/chat` on its own origin).
+The hosted copy is one Cloudflare Pages project, `openui-excel`, at `https://openui-excel.pages.dev`. The static task pane and the model proxy share that origin: `worker/index.ts` is bundled into `dist/_worker.js`, answers `/api/chat`, and hands every other path to the static files.
 
 ## 0. One-time
 
 ```bash
 npx wrangler login
+npx wrangler pages project create openui-excel --production-branch main
 ```
 
-## 1. Build the task pane for the hosted origin
+The proxy reads four values. Set them as Pages secrets so none of them lands in a file:
+
+```bash
+npx wrangler pages secret put OPENUI_LLM_API_BASE   --project-name openui-excel   # OpenAI-compatible root, no /chat/completions
+npx wrangler pages secret put OPENUI_LLM_API_KEY    --project-name openui-excel
+npx wrangler pages secret put OPENUI_LLM_MODEL      --project-name openui-excel   # qwen3-next-80b-instruct
+npx wrangler pages secret put OPENUI_ALLOWED_ORIGIN --project-name openui-excel   # https://openui-excel.pages.dev
+```
+
+## 1. Build
 
 ```bash
 npm ci
 OPENUI_SOURCE_LOCATION=https://openui-excel.pages.dev npm run build
+npx esbuild worker/index.ts --bundle --format=esm --outfile=dist/_worker.js
+cp manifest.xml dist/manifest.xml
 ```
 
-This runs the conformance suite, stamps `manifest.xml` and writes `dist/`, including the conformance footer. The stamped `manifest.xml` is the file judges upload with **Insert, Add-ins, Upload My Add-in**. Host it too if you want a download link: `cp manifest.xml dist/manifest.xml` before step 2.
+`npm run build` runs the conformance suite, stamps `manifest.xml` and writes `dist/`. The stamped `manifest.xml` is the file judges upload with **Insert, Add-ins, Upload My Add-in**, and the copy in `dist/` makes it downloadable from the site.
 
-## 2. Pages project
+## 2. Deploy
 
 ```bash
-npx wrangler pages project create openui-excel --production-branch main
 npx wrangler pages deploy dist --project-name openui-excel --branch main
-npx wrangler pages domain add openui-excel openui-excel.pages.dev
 ```
 
-If `pages domain add` is not available in your wrangler version, add the custom domain in the dashboard (Workers & Pages, openui-excel, Custom domains). DNS is on Cloudflare, so the CNAME is created for you. Keep the cloud grey if you proxy through another tool, orange is fine here.
+The proxy rejects any `Origin` other than `OPENUI_ALLOWED_ORIGIN`, accepts only `messages` and `stream` from the client, forces the model from `OPENUI_LLM_MODEL`, caps `max_tokens`, and allows 120 requests per IP per hour per isolate (not a global quota).
 
-## 3. Worker proxy
-
-Fill in the upstream base URL once (an OpenAI-compatible root, with no `/chat/completions`) in `worker/wrangler.toml`, then:
-
-```bash
-cd worker
-npx wrangler secret put OPENUI_LLM_API_KEY     # paste the key when asked, it is never written to a file
-npx wrangler deploy
-```
-
-`wrangler.toml` routes `openui-excel.pages.dev/api/*` to the Worker. The Pages site answers every other path. The Worker rejects any `Origin` other than `OPENUI_ALLOWED_ORIGIN`, accepts only `messages` and `stream` from the client, forces the model from `OPENUI_LLM_MODEL`, caps `max_tokens`, and allows 30 requests per IP per hour per isolate (not a global quota).
-
-## 4. Check
+## 3. Check
 
 ```bash
 curl -s -o /dev/null -w '%{http_code}\n' https://openui-excel.pages.dev/taskpane.html          # 200
@@ -51,6 +49,5 @@ Then sideload `manifest.xml` in Excel on the web and click **SaaS metrics** (off
 ## Teardown
 
 ```bash
-npx wrangler delete --name openui-excel          # from worker/
 npx wrangler pages project delete openui-excel
 ```
