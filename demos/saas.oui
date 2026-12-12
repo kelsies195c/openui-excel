@@ -5,13 +5,13 @@
   "star\", \"heading\")\n",
   "$period = \"30d\"\n",
   "period = Select(\"period\", [SelectItem(\"30d\", \"Last 30 days\"), SelectItem(\"90d\", \"Last 90 days\")], $period)\n",
+  "data = Query(\"metrics\", { period: $period }, { period: \"30d\", mrr: 84200, months: [] })\n",
   "kpis = Stack([mrr, arr, nrr, churn], \"row\")\n",
-  "mrr = Metric(\"MRR\", 84200)\n",
-  "arr = Metric(\"ARR\", 1010400)\n",
+  "mrr = Metric(\"MRR\", data.mrr)\n",
+  "arr = Metric(\"ARR\", data.mrr * 12)\n",
   "nrr = Metric(\"Net retention\", 1.18)\n",
   "churn = Metric(\"Logo churn\", 0.024)\n",
   "panel = Card(\"Monthly revenue\", [table, chart])\n",
-  "months = [\"Jan\", \"Feb\", \"Mar\", \"Apr\", \"May\", \"Jun\"]\n",
-  "table = Table([Col(\"Month\", months), Col(\"MRR\", [72000, 75400, 78100, 80300, 82100, 84200]), Col(\"Churn\", [0.031, 0.029, 0.028, 0.026, 0.025, 0.024])])\n",
-  "chart = Chart(\"line\", \"MRR\", months, [{ name: \"MRR\", values: [72000, 75400, 78100, 80300, 82100, 84200] }])\n"
+  "table = Table([Col(\"Month\", data.months.month), Col(\"MRR\", data.months.mrr), Col(\"Churn\", [0.031, 0.029, 0.028, 0.026, 0.025, 0.024])])\n",
+  "chart = Chart(\"line\", \"MRR\", data.months.month, [{ name: \"MRR\", values: data.months.mrr }])\n"
 ]

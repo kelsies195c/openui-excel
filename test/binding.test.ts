@@ -30,6 +30,36 @@ describe("bindings, buttons, and tools", () => {
     expect(fake.value("Notes", 0, 0)).toBeUndefined();
   });
 
+  it("refetches the SaaS metrics when the period changes", async () => {
+    const fake = createFakeExcel();
+    const session = createSession(fake, { intervalMs: 0 });
+    await session.replay(JSON.parse(readFileSync("demos/saas.oui", "utf8")) as string[]);
+    await session.idle();
+    expect(fake.snapshot().cells.some((item) => item.text === "84200")).toBe(true);
+    const period = cell(fake.snapshot().cells, "Last 30 days");
+    fake.triggerChanged(toA1(period.row, period.col), "Last 90 days");
+    await session.idle();
+    const texts = fake.snapshot().cells.map((item) => item.text);
+    expect(texts).toContain("75780");
+    expect(texts).toContain(String(75780 * 12));
+    expect(fake.snapshot().charts[0]?.series[0]?.values.at(-1)).toBe(75780);
+  });
+
+  it("resets the budget inputs from the Reset button", async () => {
+    const fake = createFakeExcel();
+    const session = createSession(fake, { intervalMs: 0 });
+    await session.replay(JSON.parse(readFileSync("demos/budget.oui", "utf8")) as string[]);
+    const spend = cell(fake.snapshot().cells, "42000");
+    fake.triggerChanged(toA1(spend.row, spend.col), 60000);
+    await session.idle();
+    expect(fake.snapshot().cells.some((item) => item.text === "60000")).toBe(true);
+    const reset = cell(fake.snapshot().cells, "Reset inputs");
+    fake.triggerSelection(toA1(reset.row, reset.col));
+    await session.idle();
+    expect(fake.snapshot().cells.some((item) => item.text === "42000")).toBe(true);
+    expect(fake.selection).toBe(PARK);
+  });
+
   it("runs a button action from the selection and then leaves the cell", async () => {
     const fake = createFakeExcel();
     const session = createSession(fake, { intervalMs: 0 });

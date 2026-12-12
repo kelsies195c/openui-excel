@@ -1,10 +1,12 @@
 [
   "$headcount = 8\n$spend = 42000\n$cash = 504000\n",
-  "root = Sheet(\"Budget planner\", [inputs, summary, chart])\n",
+  "root = Sheet(\"Budget planner\", [inputs, actions, summary, chart])\n",
   "inputs = Stack([hc, sp, cashIn], \"row\")\n",
   "hc = Input(\"headcount\", \"Headcount\", $headcount)\n",
   "sp = Input(\"spend\", \"Monthly spend\", $spend)\n",
   "cashIn = Input(\"cash\", \"Cash on hand\", $cash)\n",
+  "actions = Stack([reset], \"row\")\n",
+  "reset = Button(\"Reset inputs\", Action([@Reset($headcount, $spend, $cash)]), \"secondary\")\n",
   "summary = Stack([runway, payroll], \"row\")\n",
   "runway = Metric(\"Runway (months)\", $cash / $spend)\n",
   "payroll = Metric(\"Payroll\", $headcount * 6500)\n",

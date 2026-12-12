@@ -43,7 +43,7 @@ interface SheetData {
   tables: TableData[];
   charts: ChartData[];
   selection: Array<(address: string) => void>;
-  changed: Array<(address: string, value: unknown) => void>;
+  changed: Array<(address: string, value: unknown, source: string) => void>;
   selected: string;
 }
 
@@ -201,7 +201,9 @@ export function createFakeExcel(options?: { excelApi18?: boolean }): FakeExcel {
       },
       onChanged: {
         add(handler: (args: ChangedArgs) => void) {
-          data?.changed.push((address, value) => handler({ address, triggerSource: "Unknown", details: { valueAfter: value } }));
+          data?.changed.push((address, value, source) =>
+            handler({ address, triggerSource: source, details: { valueAfter: value } }),
+          );
         },
       },
     } as ExcelSheet;
@@ -234,7 +236,7 @@ export function createFakeExcel(options?: { excelApi18?: boolean }): FakeExcel {
         const row = Number(parsed[2]) - 1;
         cell(ensure(active), row, col).value = value as Cell["value"];
       }
-      for (const handler of ensure(active).changed) handler(address, value);
+      for (const handler of ensure(active).changed) handler(address, value, "Unknown");
       // A person's edit. The add-in's own writes never reach these handlers.
     },
   };
@@ -423,6 +425,8 @@ function range(
         matrix.forEach((line, r) => {
           line.forEach((value, c) => {
             take(data, row + r, col + c).value = value;
+            // Like Excel: the add-in's own writes fire onChanged too, marked ThisLocalAddin.
+            for (const handler of data.changed) handler(toA1(row + r, col + c), value, "ThisLocalAddin");
           });
         });
         loaded = matrix;
