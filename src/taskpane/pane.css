@@ -119,6 +119,12 @@ summary {
   margin-top: 8px;
 }
 
+.check {
+  flex-direction: row;
+  align-items: center;
+  color: #1b2430;
+}
+
 #status {
   min-height: 1.2em;
   margin: 0;

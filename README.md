@@ -24,7 +24,17 @@ You need Excel on the web (a Microsoft account is enough) and a place that serve
 
 The three demos are `demos/saas.oui`, `demos/sales.oui`, and `demos/budget.oui`. Each file is a JSON array of OpenUI chunks, replayed with a short pause so the sheet fills in as the program arrives.
 
-To ask a model instead, open **Endpoint**, set an OpenAI-compatible base URL, model, and API key, then **Draw on the sheet**. The key stays in `localStorage` in the browser. It is never written into the repo.
+To ask a model, type a prompt and click **Draw on the sheet**. The task pane posts to `/api/chat` on its own origin. In development that route is a Vite proxy: it adds the key from the server environment (`OPENUI_LLM_API_BASE`, `OPENUI_LLM_API_KEY`, `OPENUI_LLM_MODEL`), forces the model, caps `max_tokens`, and streams the response. The key never reaches the browser. **Custom endpoint** is optional, for a base URL and key kept in `localStorage`.
+
+The same proxy is a Cloudflare Worker in `worker/`. It is not deployed from this repo. The key is a Worker secret. The in-memory rate limit (30 requests per IP per hour) is per isolate, not a global quota.
+
+```bash
+# from worker/, after filling OPENUI_LLM_API_BASE in wrangler.toml
+npx wrangler secret put OPENUI_LLM_API_KEY
+npx wrangler deploy
+```
+
+Do not run `wrangler login` until you are ready to deploy. CORS allows only `OPENUI_ALLOWED_ORIGIN`.
 
 ## Dev setup
 
@@ -64,7 +74,7 @@ flowchart LR
   sheet -->|edits and clicks| core
 ```
 
-1. The task pane feeds chunks to a streaming parser, either from a demo file or from an OpenAI-compatible `chat/completions` stream.
+1. The task pane feeds chunks to a streaming parser, either from a demo file or from `/api/chat` (or a custom OpenAI-compatible `chat/completions` stream). Demos replay in about seven seconds so the sheet builds up statement by statement.
 2. lang-core evaluates the tree against a small store. `Query` and `Mutation` call an in-memory tool provider. `read_range(address)` reads the workbook.
 3. The renderer turns the tree into a list of operations: cells, merges, borders, tables, charts, validations, buttons, and bindings. A diff against the previous list is the only thing applied.
 4. `src/office/apply.ts` writes that diff in one `Excel.run` with one `sync`. Frames are throttled to 250 ms while the program streams. Charts read a range on a hidden sheet named `_openui_data`, which also records the drawn region so the next program can clear it.

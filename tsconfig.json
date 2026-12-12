@@ -15,5 +15,5 @@
     "noUnusedParameters": true,
     "forceConsistentCasingInFileNames": true
   },
-  "include": ["src", "test", "scripts", "vite.config.ts", "vitest.config.ts", "taskpane.html"]
+  "include": ["src", "test", "scripts", "worker", "vite.config.ts", "vitest.config.ts", "taskpane.html"]
 }

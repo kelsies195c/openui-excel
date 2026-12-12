@@ -217,7 +217,7 @@ Use these with Query() for read operations or Mutation() for write operations. T
 - sales(region?: string) → {rows?: any[]}
   Demo sales rows. Pass region All or a region name.
 - metrics(period?: string) → {mrr?: number, months?: any[]}
-  Demo SaaS metrics for a period such as 30d or 90d.
+  Demo SaaS metrics for a period such as 30d or 90d. Returns mrr and months, and each month is { month, mrr }. There is no churn field; use a literal such as 0.024 for a churn metric.
 - read_range(address?: string) → {address?: string, values?: any[]}
   Read values from a range on the user's workbook, for example Sheet1!A1:C10.
 - save_budget(headcount?: number, spend?: number, cash?: number) → {ok?: boolean}
@@ -250,10 +250,28 @@ Always write the root = Sheet(...) statement first so the UI shell appears immed
 
 ## Examples
 
-root = Sheet("Pipeline", [kpis])
-kpis = Stack([open, won], "row")
-open = Metric("Open", 12)
-won = Metric("Won", 5)
+$headcount = 8
+$spend = 42000
+$cash = 504000
+root = Sheet("Budget planner", [inputs, summary, chart])
+inputs = Stack([hc, sp, cashIn], "row")
+hc = Input("headcount", "Headcount", $headcount)
+sp = Input("spend", "Monthly spend", $spend)
+cashIn = Input("cash", "Cash on hand", $cash)
+summary = Stack([runway, payroll], "row")
+runway = Metric("Runway (months)", $cash / $spend)
+payroll = Metric("Payroll", $headcount * 6500)
+labels = ["Now", "M1", "M2"]
+chart = Chart("line", "Cash", labels, [{ name: "Cash", values: [$cash, $cash - $spend, $cash - $spend * 2] }])
+
+$region = "All"
+root = Sheet("Sales", [filter, total, table, chart])
+filter = Select("region", [SelectItem("All", "All regions"), SelectItem("West", "West")], $region)
+data = Query("sales", { region: $region }, { rows: [] })
+shown = $region == "All" ? data.rows : @Filter(data.rows, "region", "==", $region)
+total = Metric("Sales", @Sum(shown.amount))
+table = Table([Col("Rep", shown.rep), Col("Amount", shown.amount)])
+chart = Chart("column", "Amount by rep", shown.rep, [{ name: "Amount", values: shown.amount }])
 
 $region = "All"
 root = Sheet("Sales", [filter, table])
@@ -295,9 +313,11 @@ Before finishing, walk your output and verify:
 4. Every $binding appears in at least one component or expression.
 5. Every visible filter $binding appears in at least one Query args object.
 
-- The entry is root = Sheet(title, children).
-- Stack lays children out down the sheet. Pass "row" to place them across a reserved column band.
-- Bind Input value and Select value to a $variable.
+- Output OpenUI Lang only. No markdown fences, no XML, and no commentary. The first character is the start of the program.
+- The first statement is root = Sheet(title, children). Then one statement per line, so the sheet can fill in while you stream.
+- A row of metrics, inputs, or charts is Stack([a, b, c], "row"). The default Stack direction is a column.
+- Bind every Input and Select to a $variable: Input(name, placeholder, $var) and Select(name, [SelectItem(value, label), ...], $var).
 - Chart type is bar, column, line, area, pie, or donut. series entries are { name, values }.
-- A Table is Col(label, data) columns. Numeric columns get a totals row.
+- A Table is Table([Col(label, values), ...]). Numeric columns get a totals row.
 - Use operators and @Sum @Avg @Min @Max @Round @Abs @Floor @Ceil for numbers that should remain Excel formulas.
+- Prefer Query(...) over copied numbers when a tool can supply the data.

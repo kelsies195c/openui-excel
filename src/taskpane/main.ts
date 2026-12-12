@@ -6,15 +6,16 @@ import { officeHost } from "../office/excel";
 import type { ExcelHost } from "../office/types";
 import { describeError } from "../office/apply";
 import { createSession, type FrameInfo, type Session } from "../runtime/session";
-import { healRequest, streamChat, type ChatMessage } from "./stream";
+import { replayGap } from "./replay";
+import { healRequest, programText, streamChat, type ChatMessage } from "./stream";
 import "./pane.css";
 
 const DEMOS: Record<string, string> = { saas, sales, budget };
-/** Gap between recorded chunks, close to a model's pace. Frames are throttled separately. */
-const CHUNK_MS = 180;
 const STORAGE = "openui-excel.settings";
 
 interface Settings {
+  /** When true, call a user-supplied endpoint. Otherwise POST /api/chat on this origin. */
+  custom: boolean;
   baseUrl: string;
   model: string;
   apiKey: string;
@@ -72,19 +73,29 @@ function boot(): void {
 
   const details = document.createElement("details");
   const summary = document.createElement("summary");
-  summary.textContent = "Endpoint";
+  summary.textContent = "Custom endpoint";
   const fields = document.createElement("div");
   fields.className = "settings";
+  const custom = document.createElement("label");
+  custom.className = "check";
+  const useOwn = document.createElement("input");
+  useOwn.type = "checkbox";
+  useOwn.checked = settings.custom;
+  custom.append(useOwn, document.createTextNode(" Use my own model"));
   const baseUrl = field("Base URL", settings.baseUrl, "text");
   const model = field("Model", settings.model, "text");
   const apiKey = field("API key", settings.apiKey, "password");
-  fields.append(baseUrl.label, model.label, apiKey.label);
+  fields.append(custom, baseUrl.label, model.label, apiKey.label);
   details.append(summary, fields);
-  for (const input of [baseUrl.input, model.input, apiKey.input]) {
-    input.addEventListener("change", () => {
-      saveSettings({ baseUrl: baseUrl.input.value, model: model.input.value, apiKey: apiKey.input.value });
+  const persist = () => {
+    saveSettings({
+      custom: useOwn.checked,
+      baseUrl: baseUrl.input.value,
+      model: model.input.value,
+      apiKey: apiKey.input.value,
     });
-  }
+  };
+  for (const input of [useOwn, baseUrl.input, model.input, apiKey.input]) input.addEventListener("change", persist);
 
   const status = document.createElement("p");
   status.id = "status";
@@ -109,12 +120,18 @@ function field(name: string, value: string, type: string): { label: HTMLLabelEle
 }
 
 function loadSettings(): Settings {
-  const fallback = { baseUrl: "https://api.openai.com/v1", model: "gpt-4o-mini", apiKey: "" };
+  const fallback: Settings = {
+    custom: false,
+    baseUrl: "https://api.openai.com/v1",
+    model: "gpt-4o-mini",
+    apiKey: "",
+  };
   try {
     const raw = localStorage.getItem(STORAGE);
     if (!raw) return fallback;
     const parsed = JSON.parse(raw) as Partial<Settings>;
     return {
+      custom: parsed.custom === true,
       baseUrl: parsed.baseUrl || fallback.baseUrl,
       model: parsed.model || fallback.model,
       apiKey: parsed.apiKey || "",
@@ -202,7 +219,7 @@ async function play(name: string): Promise<void> {
       } else {
         // Frames are throttled inside the session; the stream does not wait for Excel.
         void live.push(chunks[index], false);
-        await new Promise((resolve) => setTimeout(resolve, CHUNK_MS));
+        await new Promise((resolve) => setTimeout(resolve, replayGap(chunks.length)));
       }
     }
     await live.idle();
@@ -226,8 +243,8 @@ async function askModel(text: string): Promise<void> {
     return;
   }
   const settings = loadSettings();
-  if (!settings.apiKey) {
-    setStatus("Add an API key under Endpoint, or play a demo.");
+  if (settings.custom && !settings.apiKey) {
+    setStatus("Add an API key under Custom endpoint, or leave that option off.");
     return;
   }
   const live = sheet();
@@ -241,42 +258,87 @@ async function askModel(text: string): Promise<void> {
     { role: "system", content: prompt },
     { role: "user", content: request },
   ];
+  const started = Date.now();
+  frames = [];
   try {
     setStatus("Streaming onto the sheet.");
     await live.begin();
-    let shown = "";
-    const program = await streamChat(chatInput(settings, messages), (delta) => {
-      shown += delta;
-      writeStream(shown);
-      void live.push(delta, false);
-    });
-    await live.push("", true);
+    const program = await feedProgram(live, chatInput(settings, messages));
     const follow = healRequest(live.errors());
     if (follow) {
       setStatus("Fixing the program.");
-      shown += "\n";
+      let patchRaw = "";
       const patch = await streamChat(
         chatInput(settings, [...messages, { role: "assistant", content: program }, { role: "user", content: follow }]),
         (delta) => {
-          shown += delta;
-          writeStream(shown);
+          patchRaw += delta;
+          writeStream(`${program}\n${programText(patchRaw, false)}`);
         },
       );
-      await live.applyPatch(patch);
+      const cleaned = programText(patch || patchRaw, true);
+      writeStream(`${program}\n${cleaned}`);
+      await live.applyPatch(cleaned);
     }
     await live.idle();
-    setStatus("On the sheet.");
+    const seconds = ((Date.now() - started) / 1000).toFixed(1);
+    setStatus(`On the sheet in ${seconds} s, ${frames.length} frames.`);
+    window.openuiRun = { demo: "model", ms: Date.now() - started, frames };
   } catch (error) {
-    setStatus(describeError(error), true);
+    const message = describeError(error);
+    window.openuiRun = { demo: "model", ms: Date.now() - started, frames, error: message };
+    setStatus(message, true);
   } finally {
     setBusy(false);
   }
 }
 
 function chatInput(settings: Settings, messages: ChatMessage[]) {
+  if (!settings.custom) return { url: "/api/chat", messages };
   const base = settings.baseUrl.replace(/\/$/, "");
   const url = base.endsWith("/chat/completions") ? base : `${base}/chat/completions`;
   return { url, apiKey: settings.apiKey, model: settings.model, messages };
+}
+
+/** One statement at a time, even when the model sends the program in a burst. */
+const STATEMENT_MS = 450;
+
+/** Push cleaned Lang as it arrives. Fences and an unfinished think block never reach the sheet. */
+async function feedProgram(live: Session, input: ReturnType<typeof chatInput>): Promise<string> {
+  let raw = "";
+  let sent = "";
+  let pending = "";
+  let last = 0;
+  const release = async (piece: string, isLast: boolean) => {
+    const wait = last ? STATEMENT_MS - (Date.now() - last) : 0;
+    if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+    last = Date.now();
+    if (isLast) await live.push(piece, true);
+    else void live.push(piece, false);
+  };
+  const drain = async (done: boolean) => {
+    const next = programText(raw, done);
+    if (!next.startsWith(sent)) return;
+    pending += next.slice(sent.length);
+    sent = next;
+    writeStream(sent);
+    while (pending.includes("\n")) {
+      const cut = pending.indexOf("\n");
+      const line = pending.slice(0, cut + 1);
+      pending = pending.slice(cut + 1);
+      if (done && pending.length === 0) {
+        await release(line, true);
+        return;
+      }
+      await release(line, false);
+    }
+    if (done) await release(pending, true);
+  };
+  await streamChat(input, async (delta) => {
+    raw += delta;
+    await drain(false);
+  });
+  await drain(true);
+  return sent;
 }
 
 boot();

@@ -46,7 +46,10 @@ export function deltaText(event: string): { text: string; done: boolean } {
 }
 
 /** Read an OpenAI-style event stream. No network of its own. */
-export async function readSse(body: ReadableStream<Uint8Array>, onDelta: (text: string) => void): Promise<string> {
+export async function readSse(
+  body: ReadableStream<Uint8Array>,
+  onDelta: (text: string) => unknown,
+): Promise<string> {
   const reader = body.getReader();
   const decoder = new TextDecoder();
   let pending = "";
@@ -61,30 +64,48 @@ export async function readSse(body: ReadableStream<Uint8Array>, onDelta: (text: 
       if (delta.done) return program;
       if (!delta.text) continue;
       program += delta.text;
-      onDelta(delta.text);
+      await onDelta(delta.text);
     }
     if (done) break;
   }
   const tail = deltaText(pending);
   if (tail.text) {
     program += tail.text;
-    onDelta(tail.text);
+    await onDelta(tail.text);
   }
   return program;
 }
 
+/**
+ * The part of a model reply that is OpenUI Lang.
+ * A leading fence or an unclosed think block stays out of the parser until it is finished.
+ */
+export function programText(raw: string, done: boolean): string {
+  let text = raw.replace(/^\uFEFF/, "");
+  text = text.replace(/<think>[\s\S]*?<\/think>\s*/g, "");
+  const openThink = text.lastIndexOf("<think>");
+  if (openThink !== -1) text = text.slice(0, openThink);
+  const fence = /^```[a-zA-Z]*[ \t]*\r?\n/.exec(text);
+  if (fence) text = text.slice(fence[0].length);
+  else if (text.startsWith("```")) return "";
+  if (done) return text.replace(/```[ \t]*$/, "");
+  return text.replace(/```[ \t]*$/, "").replace(/`{1,2}$/, "");
+}
+
 export async function streamChat(
-  input: { url: string; apiKey: string; model: string; messages: ChatMessage[] },
-  onDelta: (text: string) => void,
+  input: { url: string; apiKey?: string; model?: string; messages: ChatMessage[] },
+  onDelta: (text: string) => unknown,
   fetchImpl: typeof fetch = fetch,
 ): Promise<string> {
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (input.apiKey) headers.Authorization = `Bearer ${input.apiKey}`;
+  const payload = input.apiKey
+    ? { model: input.model, stream: true, messages: input.messages }
+    : { stream: true, messages: input.messages };
   const response = await fetchImpl(input.url, {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${input.apiKey}`,
-    },
-    body: JSON.stringify({ model: input.model, stream: true, messages: input.messages }),
+    headers,
+    body: JSON.stringify(payload),
   });
   if (!response.ok || !response.body) {
     throw new Error(`The model request failed (${response.status}).`);
