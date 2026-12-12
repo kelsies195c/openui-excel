@@ -6,6 +6,8 @@ import { shapeValues, type ShapedRange } from "./range-shape";
 export interface RangeData extends ShapedRange {
   address: string;
   values: unknown[][];
+  /** Number format of each column's first data cell, by header, when it is not General. */
+  formats?: Record<string, string>;
 }
 
 const SALES = [
@@ -69,5 +71,11 @@ export async function readRange(host: ExcelHost, address: string): Promise<Range
     return { values: range.values as unknown[][], formats: range.numberFormat };
   });
   if (!loaded) return emptyRange(address);
-  return { address, values: loaded.values, ...shapeValues(loaded.values, loaded.formats) };
+  const shaped = shapeValues(loaded.values, loaded.formats);
+  const formats: Record<string, string> = {};
+  shaped.headers.forEach((header, col) => {
+    const format = loaded.formats[1]?.[col];
+    if (format && format !== "General" && shaped.types[col] === "number") formats[header] = format;
+  });
+  return { address, values: loaded.values, ...shaped, ...(Object.keys(formats).length ? { formats } : {}) };
 }

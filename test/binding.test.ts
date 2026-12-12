@@ -78,7 +78,7 @@ describe("bindings, buttons, and tools", () => {
     const save = cell(fake.snapshot().cells, "Save");
     fake.triggerSelection(toA1(save.row, save.col));
     await session.idle();
-    expect(fake.snapshot().cells.some((item) => item.text === "success")).toBe(true);
+    expect(fake.snapshot().cells.some((item) => item.text === "Done ✓")).toBe(true);
   });
 
   it("resets the budget inputs from the Reset button", async () => {
@@ -159,5 +159,30 @@ describe("bindings, buttons, and tools", () => {
     ]);
     await queried.idle();
     expect(fake.snapshot().cells.some((item) => item.text === "Notes!A1")).toBe(true);
+  });
+
+  it("reconnects a reloaded pane to a drawn sheet without drawing it again", async () => {
+    const fake = createFakeExcel();
+    const first = createSession(fake, { intervalMs: 0 });
+    const program = (JSON.parse(readFileSync("demos/budget.oui", "utf8")) as string[]).join("");
+    await first.replay([program]);
+    const spend = cell(fake.snapshot().cells, "42000");
+    fake.triggerChanged(toA1(spend.row, spend.col), 50000);
+    await first.idle();
+    const sheet = first.target()!;
+    // The pane reloads: the old session is gone, the sheet and its saved program stay.
+    await first.dispose();
+    const writes = fake.syncCount;
+    const again = createSession(fake, { intervalMs: 0, sheetId: sheet.id });
+    await again.attach(program);
+    await again.idle();
+    expect(fake.syncCount - writes).toBeLessThan(8);
+    expect(fake.snapshot().cells.some((item) => item.text === "50000")).toBe(true);
+    expect(fake.handlerCount(sheet.name)).toBe(2);
+    // The typed value was read back, so the next edit computes from it.
+    const head = cell(fake.snapshot().cells, "8");
+    fake.triggerChanged(toA1(head.row, head.col), 10);
+    await again.idle();
+    expect(fake.snapshot().cells.some((item) => item.text === "65000")).toBe(true);
   });
 });

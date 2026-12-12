@@ -6,6 +6,7 @@ import {
   type ParseResult,
 } from "@openuidev/lang-core";
 import { describe, expect, it } from "vitest";
+import { theme } from "../src/render/theme";
 import { excelLibrary } from "../src/library/excel";
 import { renderTree } from "../src/render/layout";
 import { cellConflicts, diffOps, type Anchor } from "../src/render/ops";
@@ -109,16 +110,63 @@ describe("layout", () => {
 });
 
 describe("tables and charts", () => {
-  it("formats table columns and totals amounts by sum and rates by average", () => {
+  it("formats table columns and totals only the columns that add up", () => {
     const frame = draw(
       'root = Table([Col("Month", ["Jan", "Feb"]), Col("MRR", [72000, 75400]), Col("Churn", [0.031, 0.029]), Col("Year", [2025, 2026])])',
     );
-    const table = frame.ops.find((op) => op.kind === "table");
-    expect(table).toMatchObject({
-      totals: true,
+    // MRR is a level, not a flow: summing it across months means nothing, so there is no totals row.
+    expect(frame.ops.find((op) => op.kind === "table")).toMatchObject({
+      totals: false,
       formats: [null, '"$"#,##0', "0.0%", "0"],
-      summary: [null, "sum", "average", null],
+      summary: [null, null, null, null],
     });
+    const stock = draw(
+      'root = Table([Col("Item", ["Cups", "Lids"]), Col("On hand", [500, 450]), Col("Unit cost", [0.15, 0.1]), Col("Reorder level", [200, 200]), Col("Stock value", [75, 45])])',
+    );
+    expect(stock.ops.find((op) => op.kind === "table")).toMatchObject({
+      totals: true,
+      formats: [null, "#,##0", '"$"#,##0.00', "#,##0", '"$"#,##0'],
+      summary: [null, "sum", null, null, "sum"],
+    });
+  });
+
+  it("does not call a fraction a percent unless the label says so", () => {
+    const frame = draw('root = Table([Col("Weight kg", [0.4, 0.75]), Col("Share", [0.4, 0.6])])');
+    expect(frame.ops.find((op) => op.kind === "table")).toMatchObject({ formats: ["#,##0.00", "0.0%"] });
+  });
+
+  it("humanizes labels, colors churn as ink, and words a mutation status", () => {
+    const frame = draw('root = Stack([Input("LoanAmount", "", $amount), Metric("Logo churn", 0.024, 0.002), Metric("Net retention", 1.18), Text("success")])');
+    const values = frame.ops.filter((op) => op.kind === "cell").map((op) => (op.kind === "cell" ? op.value : null));
+    expect(values).toContain("Loan amount");
+    expect(values).toContain("Done ✓");
+    const churn = frame.ops.find((op) => op.kind === "cell" && op.value === 0.024);
+    expect(churn).toMatchObject({ numFmt: "0.0%", font: { color: theme.colors.ink } });
+    const rise = frame.ops.find((op) => op.kind === "cell" && typeof op.value === "string" && op.value.startsWith("▲"));
+    expect(rise).toMatchObject({ font: { color: theme.colors.bad } });
+    const retention = frame.ops.find((op) => op.kind === "cell" && op.value === 1.18);
+    expect(retention).toMatchObject({ font: { color: theme.colors.good } });
+  });
+
+  it("sizes table columns to their content and keeps controls and charts narrow", () => {
+    const frame = draw(
+      'root = Sheet("S", [table, go, a, b])\ntable = Table([Col("Reorder level", [10, 15]), Col("Laptop", ["MacBook Air 13-inch M3", "ThinkPad X1"])])\ngo = Button("Go")\na = Chart("bar", "A", ["x"], [{ name: "N", values: [1] }])\nb = Chart("line", "B", ["x"], [{ name: "N", values: [1] }])',
+    );
+    const widths = frame.ops.find((op) => op.kind === "columns");
+    expect(widths?.kind === "columns" && widths.widths[0]).toBeGreaterThan(80);
+    expect(widths?.kind === "columns" && widths.widths[1]).toBeGreaterThan(140);
+    expect(frame.ops.find((op) => op.kind === "merge" && op.cols === 3)).toBeTruthy();
+    const charts = frame.ops.filter((op) => op.kind === "chart");
+    expect(charts.map((op) => (op.kind === "chart" ? [op.row, op.col, op.cols] : []))).toEqual([
+      [charts[0].kind === "chart" ? charts[0].row : 0, 0, 6],
+      [charts[0].kind === "chart" ? charts[0].row : 0, 6, 6],
+    ]);
+  });
+
+  it("makes a card as wide as its table, not the whole page", () => {
+    const frame = draw('root = Sheet("S", [card])\ncard = Card("Monthly", [t])\nt = Table([Col("Month", ["Jan"]), Col("MRR", [1])])');
+    const fill = frame.ops.find((op) => op.kind === "fill");
+    expect(fill).toMatchObject({ cols: 4 });
   });
 
   it("draws one donut slice per label", () => {

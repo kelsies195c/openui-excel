@@ -383,7 +383,7 @@ async function reconnect(): Promise<void> {
   try {
     setStatus(`Reconnecting “${sheet.name}” so its buttons and inputs work again.`, "busy");
     const live = openSession(host, sheet.id);
-    await live.restore(sheet.owned!.program);
+    await live.attach(sheet.owned!.program);
     await live.idle();
     writeStream(live.program());
     setStatus(`“${sheet.name}” is live again.`, "ok");
@@ -607,7 +607,7 @@ async function editSheet(host: ExcelHost, settings: Settings, request: string, s
     if (!saved.trim()) throw new Error(`“${sheet.name}” has no saved program. Switch to New sheet.`);
     live = openSession(host, sheet.id);
     setStatus(`Reconnecting “${sheet.name}”.`, "busy");
-    await live.restore(saved);
+    await live.attach(saved);
   }
   const program = live.program();
   const messages: ChatMessage[] = [

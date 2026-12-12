@@ -17,12 +17,12 @@ import {
 } from "@openuidev/lang-core";
 import { excelLibrary, runtimeFunctions } from "../library/excel";
 import { applyFrame, describeError, resetSheet, type DrawTarget } from "../office/apply";
-import { createOwnedSheet, saveProgram } from "../office/registry";
+import { createOwnedSheet, findOwned, saveProgram } from "../office/registry";
 import type { EventHandle, ExcelHost, ExcelSheet } from "../office/types";
 import { parseAddress, toA1 } from "../render/address";
 import { applyFormulas, statementExprs } from "../render/formula";
 import { renderTree } from "../render/layout";
-import { diffOps, type BindingOp, type ButtonOp, type Op } from "../render/ops";
+import { diffOps, type BindingOp, type ButtonOp, type Op, type RenderResult } from "../render/ops";
 import { createTools } from "./tools";
 
 export interface FrameInfo {
@@ -66,6 +66,12 @@ export interface Session {
   applyPatch(patch: string): Promise<string[]>;
   /** Draw a saved program from scratch, for a sheet a reloaded pane has not drawn yet. */
   restore(program: string): Promise<void>;
+  /**
+   * Take over a sheet a reloaded pane drew earlier, without drawing it again: the saved program,
+   * the values a person typed into its inputs, and the handlers. Falls back to restore when the
+   * sheet does not look like the program.
+   */
+  attach(program: string): Promise<void>;
   /** The owned sheet this session draws on, once it has one. */
   target(): DrawTarget | null;
   /** Fields the program reads from a range that has no such column. */
@@ -144,6 +150,16 @@ export function createSession(host: ExcelHost, options: SessionOptions = {}): Se
     return ctx;
   }
 
+  /** Number formats of the columns the program reads, so a $ column stays $ on the dashboard. */
+  function sourceFormats(result: ParseResult): Record<string, string> {
+    const formats: Record<string, string> = {};
+    for (const query of result.queryStatements) {
+      const data = queries.getResult(query.statementId) as { formats?: Record<string, string> } | null;
+      if (data?.formats) Object.assign(formats, data.formats);
+    }
+    return formats;
+  }
+
   function prepare(result: ParseResult, ctx: EvaluationContext): void {
     queries.evaluateStatements(result.queryStatements, ctx);
     queries.registerMutations(
@@ -154,19 +170,24 @@ export function createSession(host: ExcelHost, options: SessionOptions = {}): Se
     );
   }
 
-  async function draw(final: boolean, recovering = false): Promise<void> {
-    if (disposed) return;
+  function compute(final: boolean): RenderResult {
     const result = parser.getResult(final);
     store.initialize(result.stateDeclarations ?? {}, {});
     const ctx = contextFor(result);
     prepare(result, ctx);
     const root = evaluateRoot(result, { ctx, library: excelLibrary, store });
-    const frame = renderTree(root, { state: store.getSnapshot() });
+    const frame = renderTree(root, { state: store.getSnapshot(), formats: sourceFormats(result) });
     const cells = new Map<string, string>();
     for (const op of frame.ops) {
       if (op.kind === "binding") cells.set(op.target, toA1(op.row, op.col));
     }
     applyFormulas(frame.ops, frame.anchors, result.root, { cells, resolve: statementExprs(source) });
+    return frame;
+  }
+
+  async function draw(final: boolean, recovering = false): Promise<void> {
+    if (disposed) return;
+    const frame = compute(final);
     const started = Date.now();
     try {
       if (lastOps === null || target === null) {
@@ -465,6 +486,52 @@ export function createSession(host: ExcelHost, options: SessionOptions = {}): Se
       savedProgram = program;
       parser.push(program, true);
       ended = true;
+      await flush(true);
+    },
+    async attach(program: string) {
+      restart();
+      source = program;
+      savedProgram = program;
+      parser.push(program, true);
+      ended = true;
+      const id = options.sheetId;
+      const owned = id ? await findOwned(host, id) : null;
+      if (!owned) throw new Error("This sheet is not one OpenUI drew.");
+      let frame = compute(true);
+      const bindings = frame.ops.filter((op): op is BindingOp => op.kind === "binding");
+      const shown = await host.run(async (context) => {
+        const sheet = context.workbook.worksheets.getItem(owned.id);
+        const title = sheet.getRangeByIndexes(0, 0, 1, 1);
+        title.load("values");
+        const ranges = bindings.map((op) => {
+          const range = sheet.getRangeByIndexes(op.row, op.col, 1, 1);
+          range.load("values");
+          return range;
+        });
+        await context.sync();
+        return { title: title.values[0]?.[0], values: ranges.map((range) => range.values[0]?.[0] ?? null) };
+      });
+      const expected = frame.ops.find((op) => op.kind === "cell" && op.row === 0 && op.col === 0);
+      if (!expected || expected.kind !== "cell" || shown.title !== expected.value) {
+        // Someone changed the sheet by hand. Draw it again rather than guess.
+        target = { id: owned.id, name: owned.name, slot: owned.slot };
+        lastOps = null;
+        await flush(true);
+        return;
+      }
+      bindings.forEach((op, index) => {
+        const next = coerce(store.get(op.target), shown.values[index], op);
+        if (next !== "" && next != null) store.set(op.target, next);
+      });
+      frame = compute(true);
+      target = { id: owned.id, name: owned.name, slot: owned.slot };
+      lastOps = frame.ops;
+      await host.run(async (context) => {
+        watch(context.workbook.worksheets.getItem(owned.id));
+        await context.sync();
+      });
+      await watchSources().catch(report);
+      // Query results arrive later and redraw only what they change.
       await flush(true);
     },
     target() {

@@ -32,18 +32,24 @@ describe("fake excel apply", () => {
     expect(fake.value("Notes", 0, 0)).toBe(notes);
   });
 
-  it("writes a totals row that sums amounts, averages rates, and formats both", async () => {
+  it("writes a totals row only for columns that add up, and formats each column", async () => {
     const fake = createFakeExcel();
-    const chunks = JSON.parse(readFileSync("demos/saas.oui", "utf8")) as string[];
-    await createSession(fake, { intervalMs: 0 }).replay(chunks);
+    await createSession(fake, { intervalMs: 0 }).replay([
+      'root = Sheet("Stock", [t])\nt = Table([Col("Item", ["Beans", "Milk", "Cups"]), Col("On hand", [15, 20, 500]), Col("Unit cost", [12.5, 3.2, 0.15]), Col("Value", [187.5, 64, 75])])\n',
+    ]);
     const cells = fake.snapshot().cells;
-    const mrr = cells.find((cell) => cell.formula?.startsWith("=SUBTOTAL(109,B"));
-    const churn = cells.find((cell) => cell.formula?.startsWith("=SUBTOTAL(101,C"));
-    expect(mrr?.text).toBe("472100");
-    expect(mrr?.numFmt).toBe('"$"#,##0');
-    expect(Number(churn?.text)).toBeCloseTo(0.0272, 4);
-    expect(churn?.numFmt).toBe("0.0%");
-    expect(cells.find((cell) => cell.text === "72000")?.numFmt).toBe('"$"#,##0');
+    const onHand = cells.find((cell) => cell.formula?.startsWith("=SUBTOTAL(109,B"));
+    const value = cells.find((cell) => cell.formula?.startsWith("=SUBTOTAL(109,D"));
+    expect(onHand?.text).toBe("535");
+    expect(Number(value?.text)).toBeCloseTo(326.5, 4);
+    expect(cells.some((cell) => cell.formula?.includes(",C"))).toBe(false);
+    expect(cells.find((cell) => cell.text === "0.15")?.numFmt).toBe('"$"#,##0.00');
+    expect(cells.find((cell) => cell.text === "Total")?.bold).toBe(true);
+    // The SaaS table has no column that adds up across months, so it has no totals row at all.
+    const saas = createFakeExcel();
+    await createSession(saas, { intervalMs: 0 }).replay(JSON.parse(readFileSync("demos/saas.oui", "utf8")) as string[]);
+    expect(saas.snapshot().cells.some((cell) => cell.formula?.startsWith("=SUBTOTAL"))).toBe(false);
+    expect(saas.snapshot().cells.find((cell) => cell.text === "72000")?.numFmt).toBe('"$"#,##0');
   });
 
   it("keeps each sheet's chart data in its own block", async () => {
@@ -242,10 +248,11 @@ describe("fake excel apply", () => {
     await session.idle();
     const sheet = fake.snapshot();
     const texts = sheet.cells.map((cell) => cell.text);
-    for (const text of ["Spec tour", "Every standard component", "Open", "Closed", "Draft", "Samples", "Column one", "A card", "Required", "Option A", "Ada", "idle"]) {
+    for (const text of ["Spec tour", "Every OpenUI component, drawn as Excel", "12 open", "3 late", "2 drafts", "Revenue this week", "Card", "Required", "Team, 20 kg a week", "Ada", "Not run yet"]) {
       expect(texts, text).toContain(text);
     }
-    expect(texts).not.toContain("nope");
+    expect(texts).not.toContain("This statement is broken on purpose");
+    expect(sheet.charts.map((chart) => chart.title)).toContain("Bags sold by origin");
     expect(sheet.tables).toHaveLength(1);
     expect(sheet.charts.map((chart) => chart.type).sort()).toEqual(
       ["Area", "BarClustered", "ColumnClustered", "Doughnut", "Line", "Pie"].sort(),
