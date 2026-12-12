@@ -186,3 +186,20 @@ describe("bindings, buttons, and tools", () => {
     expect(fake.snapshot().cells.some((item) => item.text === "65000")).toBe(true);
   });
 });
+
+describe("prompt examples", () => {
+  it("the reading tracker example logs pages on the chosen book only", async () => {
+    const fake = createFakeExcel();
+    const prompt = readFileSync("src/library/system-prompt.txt", "utf8");
+    const start = prompt.indexOf('root = Sheet("Reading tracker"');
+    const program = prompt.slice(start, prompt.indexOf("\n\n", start) + 1 || undefined).split("\n").filter((line) => /^\$?\w+ = /.test(line)).join("\n");
+    await createSession(fake, { intervalMs: 0 }).replay([`${program}\n`]);
+    const log = cell(fake.snapshot().cells, "Log 50 pages");
+    fake.triggerSelection(toA1(log.row, log.col));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const texts = fake.snapshot().cells.map((item) => item.text);
+    expect(texts).toContain("170");
+    expect(texts).toContain("150");
+    expect(texts).not.toContain("120");
+  });
+});

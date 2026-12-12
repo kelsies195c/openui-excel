@@ -1,3 +1,4 @@
+import { undeclaredState } from "../src/runtime/session";
 import { readFileSync } from "node:fs";
 import {
   createParser,
@@ -114,5 +115,17 @@ d = Text(@Count(@Distinct(["a", "b", "a", "c"])) + " kinds")
     const renderer = stamp.rendererPassed + stamp.rendererFailed;
     expect(conformanceLabel(stamp)).toBe(`OpenUI 1.0 conformance ${stamp.passed}/${total} · renderer ${stamp.rendererPassed}/${renderer}`);
     expect(readFileSync("src/taskpane/main.ts", "utf8")).not.toMatch(/conformance \d+\/\d+/);
+  });
+});
+
+describe("undeclared state", () => {
+  it("reports a $name that was never declared, and names the statement it meant", () => {
+    const errors = undeclaredState('remaining = 5\nm = Metric("Left", $remaining)\n$b = 2\nn = Text($b)\nt = Text("costs $5")\n');
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toMatchObject({ statementId: "m", hint: "Use remaining (the computed statement), not $remaining." });
+    const query = undeclaredState('$data = Query("read_range", { address: "Data!A1:E41" }, { rows: [] })\nm = Metric("Units", @Sum($data.rows.units))\n');
+    expect(query.map((error) => error.statementId)).toEqual(["$data"]);
+    const circular = undeclaredState('$p = "All"\nshown = $p == "All" ? shown : @Filter(shown, "product", "==", $p)\nm = Metric("shown", 1)\n');
+    expect(circular.map((error) => error.statementId)).toEqual(["shown"]);
   });
 });

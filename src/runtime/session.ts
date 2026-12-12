@@ -564,7 +564,7 @@ export function createSession(host: ExcelHost, options: SessionOptions = {}): Se
     errors() {
       const schema = excelLibrary.toJSONSchema();
       const names = Object.keys(schema.$defs ?? {});
-      return enrichErrors(parser.getResult(ended).meta.errors, schema, names);
+      return [...enrichErrors(parser.getResult(ended).meta.errors, schema, names), ...(ended ? undeclaredState(source) : [])];
     },
     program() {
       return source;
@@ -628,6 +628,50 @@ function coerce(previous: unknown, raw: unknown, binding: BindingOp): unknown {
  * Fields a program reads from a `read_range` result that the range does not have. A typo such as
  * `data.rows.Price` on a sheet whose header is `price` would otherwise read as empty and draw zeros.
  */
+/**
+ * `$name` read but never declared: it evaluates to nothing, so its cell stays blank. Models write
+ * `$remaining` for a computed `remaining = ...`. Reported as an error so the repair turn fixes it.
+ */
+export function undeclaredState(source: string): OpenUIError[] {
+  const statements = statementMap(source);
+  const declared = new Set([...statements.keys()].filter((name) => name.startsWith("$")));
+  const errors: OpenUIError[] = [];
+  for (const [name, body] of statements) {
+    if (name.startsWith("$") && /^\$\w+\s*=\s*(Query|Mutation)\(/.test(body)) {
+      errors.push({
+        source: "runtime",
+        code: "runtime-error",
+        statementId: name,
+        message: `${name} holds a ${/Query/.test(body) ? "Query" : "Mutation"}, but $ is only for values a person changes, so it never runs.`,
+        hint: `Name it ${name.slice(1)} = ..., and read it as ${name.slice(1)}.rows everywhere.`,
+      } as OpenUIError);
+      continue;
+    }
+    const expression = body.slice(body.indexOf("=") + 1).replace(/"(?:[^"\\]|\\.)*"/g, '""');
+    if (new RegExp(`(^|[^\\w$.])${name.replace("$", "\\$")}\\b`).test(expression) && !name.startsWith("$")) {
+      errors.push({
+        source: "runtime",
+        code: "runtime-error",
+        statementId: name,
+        message: `${name} uses itself, so it has no value.`,
+        hint: "Compute the first step under a new name and build this statement from it.",
+      } as OpenUIError);
+    }
+    const missing = [...new Set(body.replace(/"(?:[^"\\]|\\.)*"/g, '""').match(/\$[A-Za-z_]\w*/g) ?? [])].filter((ref) => !declared.has(ref));
+    for (const ref of missing) {
+      const plain = ref.slice(1);
+      errors.push({
+        source: "runtime",
+        code: "runtime-error",
+        statementId: name,
+        message: `${ref} is never declared, so it is empty.`,
+        hint: statements.has(plain) ? `Use ${plain} (the computed statement), not ${ref}.` : `Declare it, e.g. ${ref} = 0, or use a computed statement.`,
+      } as OpenUIError);
+    }
+  }
+  return errors;
+}
+
 export function fieldWarnings(
   source: string,
   columnsOf: (query: string) => { address: string; headers: string[] } | null,

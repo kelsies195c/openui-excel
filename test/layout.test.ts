@@ -153,8 +153,8 @@ describe("tables and charts", () => {
       'root = Sheet("S", [table, go, a, b])\ntable = Table([Col("Reorder level", [10, 15]), Col("Laptop", ["MacBook Air 13-inch M3", "ThinkPad X1"])])\ngo = Button("Go")\na = Chart("bar", "A", ["x"], [{ name: "N", values: [1] }])\nb = Chart("line", "B", ["x"], [{ name: "N", values: [1] }])',
     );
     const widths = frame.ops.find((op) => op.kind === "columns");
-    expect(widths?.kind === "columns" && widths.widths[0]).toBeGreaterThan(80);
-    expect(widths?.kind === "columns" && widths.widths[1]).toBeGreaterThan(140);
+    expect(widths?.kind === "columns" && widths.widths[0]).toBeGreaterThan(theme.colWidth);
+    expect(widths?.kind === "columns" && widths.widths[1]).toBeGreaterThan(100);
     expect(frame.ops.find((op) => op.kind === "merge" && op.cols === 3)).toBeTruthy();
     const charts = frame.ops.filter((op) => op.kind === "chart");
     expect(charts.map((op) => (op.kind === "chart" ? [op.row, op.col, op.cols] : []))).toEqual([

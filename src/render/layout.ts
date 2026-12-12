@@ -766,8 +766,9 @@ function textWidth(value: string | number | boolean | null, format: string | nul
     const scaled = percent && format?.includes("0.0%") ? value * 100 : value;
     shown = `${money}${scaled.toLocaleString("en-US", { maximumFractionDigits: decimals, minimumFractionDigits: decimals })}${percent ? "%" : ""}`;
   } else shown = value == null ? "" : String(value);
-  const narrow = (shown.match(/[ilI.,:;'|!1]/g) ?? []).length;
-  return (shown.length - narrow) * (bold ? 7.4 : 6.8) + narrow * 3.4;
+  // Points at 11 pt Aptos: about 5.6 a character, 6.1 bold, 2.6 for the narrow ones.
+  const narrow = (shown.match(/[ilI.,:;'|!1 ]/g) ?? []).length;
+  return (shown.length - narrow) * (bold ? 6.1 : 5.6) + narrow * 2.6;
 }
 
 /**
@@ -782,9 +783,10 @@ function columnWidths(ops: Op[]): number[] {
       const col = op.col + index;
       if (col >= widths.length) return;
       const format = op.formats[index] ?? null;
-      let need = textWidth(header, null, true) + 26;
-      for (const row of op.rows) need = Math.max(need, textWidth(row[index] ?? null, format) + 12);
-      if (op.totals) need = Math.max(need, textWidth(index === 0 ? "Average" : (op.rows.reduce((sum, row) => sum + (typeof row[index] === "number" ? Math.abs(row[index] as number) : 0), 0)), format, true) + 12);
+      // The header also holds the filter button.
+      let need = textWidth(header, null, true) + 22;
+      for (const row of op.rows) need = Math.max(need, textWidth(row[index] ?? null, format) + 10);
+      if (op.totals) need = Math.max(need, textWidth(index === 0 ? "Average" : (op.rows.reduce((sum, row) => sum + (typeof row[index] === "number" ? Math.abs(row[index] as number) : 0), 0)), format, true) + 10);
       widths[col] = Math.round(Math.min(theme.maxColWidth, Math.max(widths[col], need)));
     });
   }

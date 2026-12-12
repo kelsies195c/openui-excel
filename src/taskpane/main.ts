@@ -62,6 +62,8 @@ const app = document.getElementById("app");
 /** One session per owned sheet. A replaced or deleted sheet's session is disposed. */
 const sessions = new Map<string, Session>();
 let busy = false;
+/** The multi-cell selection on a sheet OpenUI did not draw, if any. */
+let selected: string | null = null;
 let frames: FrameInfo[] = [];
 let mode: Mode = "new";
 let active: ActiveSheet | null = null;
@@ -289,7 +291,9 @@ function renderTarget(): void {
   note.textContent =
     mode === "edit" && active
       ? `The next prompt edits “${active.name}” in place. Only the statements it changes are redrawn.`
-      : "The next prompt draws a new OpenUI sheet. Select a range first to build on your own data. Your sheets are never written.";
+      : selected
+        ? `The next prompt reads your selection ${selected} and draws on a new sheet. ${selected.split("!")[0]} is never written.`
+        : "The next prompt draws a new OpenUI sheet. Select a range first to build on your own data. Your sheets are never written.";
 }
 
 function writeStream(text: string, changed: string[] = []): void {
@@ -358,11 +362,16 @@ async function refreshActive(): Promise<void> {
     const sheet = await host.run(async (context) => {
       const current = context.workbook.worksheets.getActiveWorksheet();
       current.load("id,name");
+      const range = context.workbook.getSelectedRange();
+      range.load("address,rowCount,columnCount");
       await context.sync();
-      return { id: current.id, name: current.name };
+      return { id: current.id, name: current.name, address: range.address, cells: range.rowCount * range.columnCount };
     });
     const registry = await ownedSheets(host);
-    active = { ...sheet, owned: registry.find((entry) => entry.id === sheet.id) ?? null };
+    const owned = registry.find((entry) => entry.id === sheet.id) ?? null;
+    active = { id: sheet.id, name: sheet.name, owned };
+    // A range on one of the person's own sheets: the next new-sheet prompt reads it.
+    selected = !owned && sheet.cells > 1 ? sheet.address : null;
     for (const id of [...sessions.keys()]) {
       // A session whose sheet is gone has nothing to listen to.
       if (!registry.some((entry) => entry.id === id)) await dropSession(id);
@@ -759,6 +768,9 @@ function listen(): void {
     sheets.onActivated.add(async () => {
       await refreshActive();
       await reconnect();
+    });
+    context.workbook.onSelectionChanged.add(async () => {
+      await refreshActive();
     });
     sheets.onDeleted.add(async (event) => {
       await dropSession(event.worksheetId);

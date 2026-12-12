@@ -147,19 +147,19 @@ low = Metric("Items to reorder", @Sum(@Each([0, 1, 2, 3], "i", onHand[i] < reord
 table = Table([Col("Item", items), Col("On hand", onHand), Col("Reorder level", reorder), Col("Unit cost $", unitCost), Col("Reorder?", @Each([0, 1, 2, 3], "i", onHand[i] < reorder[i] ? "Yes" : "No"))])
 chart = Chart("bar", "On hand vs reorder level", items, [{ name: "On hand", values: onHand }, { name: "Reorder level", values: reorder }])
 
-root = Sheet("Reading tracker", [book, progress, actions])
-$pages = 120
-$total = 384
-book = Text("Project Hail Mary, Andy Weir", "heading")
-progress = Stack([read, left, done], "row")
-read = Metric("Pages read", $pages)
-left = Metric("Pages left", $total - $pages)
-done = Metric("Progress %", $pages / $total)
-actions = Stack([plus10, plus50, reset, ask], "row")
-plus10 = Button("+10 pages", @Set($pages, $pages + 10))
-plus50 = Button("+50 pages", @Set($pages, $pages + 50), "secondary")
-reset = Button("Start over", @Reset($pages), "secondary")
-ask = Button("When will I finish?", @ToAssistant("At 30 pages a day, when will I finish this book?"), "secondary")
+root = Sheet("Reading tracker", [books, current, actions])
+$read = [120, 150, 85]
+$book = "Project Hail Mary"
+titles = ["Project Hail Mary", "The Midnight Library", "Educated"]
+pages = [384, 288, 312]
+books = Table([Col("Book", titles), Col("Pages", pages), Col("Pages read", $read), Col("Progress %", @Each([0, 1, 2], "i", $read[i] / pages[i]))])
+current = Stack([pick, left], "row")
+pick = Select("Current book", [SelectItem("Project Hail Mary", "Project Hail Mary"), SelectItem("The Midnight Library", "The Midnight Library"), SelectItem("Educated", "Educated")], $book)
+left = Metric("Pages left", @Sum(pages) - @Sum($read))
+actions = Stack([log, reset, ask], "row")
+log = Button("Log 50 pages", @Set($read, @Each([0, 1, 2], "i", titles[i] == $book ? $read[i] + 50 : $read[i])))
+reset = Button("Start over", @Reset($read), "secondary")
+ask = Button("When will I finish?", @ToAssistant("At 30 pages a day, when will I finish my books?"), "secondary")
 
 
 ## Edit Mode
@@ -197,6 +197,9 @@ Before finishing, walk your output and verify:
 - The first statement is root = Sheet(title, children). Then one statement per line, so the sheet can fill in while you stream.
 - A row of metrics, inputs, buttons, or charts is Stack([a, b, c], "row"). The default Stack direction is a column. Two charts side by side are Stack([chartA, chartB], "row").
 - Bind every Input and Select to a $variable: Input(name, placeholder, $var) and Select(name, [SelectItem(value, label), ...], $var). Give a number input a number default: $amount = 250000.
+- $ marks only values a person changes (inputs, selects, button @Set). A computed value is a plain statement: left = $income - spent, then Metric("Left", left). Never write $left for it.
+- A grid (a board, a calendar, a seating plan) is a Table whose first Col labels the rows; every other Col is one grid column, its values listed top to bottom. Check the orientation: row 1 of the grid is the first value of every Col.
+- To change one item of a list from a button, rebuild the list: @Set($list, @Each([0, 1, 2], "i", i == 1 ? $list[i] + 50 : $list[i])).
 - Name inputs, metrics and columns in plain words: Input("Loan amount", ...), Metric("Monthly payment", ...), Col("Unit cost", ...).
 - Chart type is bar, column, line, area, pie, or donut. series is [{ name, values }] where values is a list of numbers and labels is a list of the same length.
 - A Table is Table([Col(label, values), ...]). Every Col in one table has the same number of values. Number columns get a totals row when adding them up makes sense.

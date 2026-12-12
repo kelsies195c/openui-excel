@@ -43,13 +43,15 @@ export type TagColor = keyof typeof theme.colors.tag;
 
 /** A rate or a share: shown with a % sign. */
 export function isPercentLabel(label: string): boolean {
+  // "In progress" and "Completed" are statuses: their numbers are counts.
+  if (/in progress|completed\b|not started|done\b/i.test(label) && !/%|percent|rate/i.test(label)) return false;
   return /%|percent|\bpct\b|rate\b|ratio|share|margin|growth|churn|retention|\bnrr\b|conversion|progress|completion|yield|utili[sz]ation|occupancy/i.test(label);
 }
 
 /** Money: shown with a $ sign. */
 export function isMoneyLabel(label: string): boolean {
-  if (/rate|%|percent|count|units?\b|qty|quantity|pages|hours|items|orders|headcount|people|months|years|days/i.test(label) && !/\$|cost|price|revenue|amount|payment/i.test(label)) return false;
-  return /\$|€|£|\bmrr\b|\barr\b|revenue|spend|cash|amount|sales|payroll|price|cost|budget|salary|income|expense|balance|payment|paid|profit|fee|value|interest|loan|principal|debt|savings|rent|bill|wage|burn|deal|pipeline|valuation|ltv|cac|arpu/i.test(label);
+  if (/rate|%|percent|count|units?\b|qty|quantity|pages|hours|items|orders|headcount|people|months|years|days|tasks|books|steps|stock|on hand|number|\bnum\b|#|deals\b|customers|users|accounts/i.test(label) && !/\$|cost|price|revenue|amount|payment|value/i.test(label)) return false;
+  return /\$|€|£|\bmrr\b|\barr\b|revenue|spend|cash|amount|sales|payroll|price|cost|budget|salary|income|expense|balance|payment|paid|profit|fee|value|interest|loan|principal|debt|savings|rent|bill|wage|burn|deal|pipeline|valuation|ltv|cac|arpu|remaining|left over|leftover|surplus|deficit|income/i.test(label);
 }
 
 /** A number that is better when it goes down: a rise is not good news. */
