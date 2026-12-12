@@ -1,14 +1,31 @@
 # Status
 
-The hosted copy is `https://openui-excel.pages.dev` (see `DEPLOY.md`). Most of what follows was checked in Excel on the web (ExcelApi up to 1.17 reported) through the Vite dev server, with the model behind the same-origin proxy; the hosted sideload is its own section below. Screenshots of the latest round are in `preview/after/`.
+The hosted copy is `https://openui-excel.pages.dev` (see `DEPLOY.md`), with the browser playground at `/playground`. Most of what follows was checked in Excel on the web (ExcelApi up to 1.17 reported) through the Vite dev server, with the model behind the same-origin proxy; the hosted sideload is its own section below. Screenshots of the latest round are in `preview/after/`.
 
 ## Checks
 
 | Command | Result |
 | --- | --- |
 | `npm run typecheck` | passes |
-| `npm test` | 9 files, 77 tests, all passing, no network |
+| `npm test` | 10 files, 89 tests, all passing, no network |
 | `npm run conformance` | upstream fixtures 59/59, renderer 55/55 (what these mean is in the README) |
+
+## Browser playground (checked in headless Chromium)
+
+`/playground` runs the add-in's pane and session on the in-memory workbook (`src/office/fake-excel.ts`) and draws it as a sheet. Checked through the Vite dev server (live model behind the same-origin proxy) at 1440×900, 1920×1080 and 820 px wide, and the built `dist/` through `vite preview`. Screenshots `preview/playground/01` to `22`.
+
+| Item | How it was checked |
+| --- | --- |
+| Every demo | SaaS, Sales, Budget, Budget edit, Your data, Spec tour and Links & ask each drew its own `OpenUI <n>` tab in about 7 s, statement by statement, with the program streaming in the Program tab. Spec tour reports its one broken statement, as in Excel. |
+| Live prompt | "A loan calculator with amount, rate and years" drew in 2.3 s: $250,000, 6.5 %, 30 years, monthly payment `=PMT(((E4/100)/12),(I4*12),-(A4))` = $1,580.17, total interest $318,861, total paid $568,861, area chart of the balance (`17-loan-live.png`). |
+| Input edit | Typing 15 over Years and Enter: the payment cell kept its formula and read $2,177.77, interest $141,998, the chart redrew (`18-loan-years-15.png`). Budget: Spend 42000 → 50000 gave runway `=(I4/E4)` = 10.08, shown 10.1 (`08`). |
+| Dropdown | Sales: **West** from the arrow's list left 2 rows, total `=SUBTOTAL(109,C20:C21)` = $73,000, the column chart Ada and Ben, the donut West only (`05`, `06`). |
+| Buttons | Budget **Reset inputs** put 60000 back to 42000; Budget edit's **Add one** took headcount to 9 and **Save** showed "Done ✓"; each click returned the selection to A1. |
+| Your data | A drag over `Data!A1:E41` (with autoscroll) showed Average 220.19, Count 205, Sum 17,615 in the status bar, and the pane said "reads your selection Data!A1:E41". "Dashboard of this" drew `OpenUI 2` from the live model: revenue $17,455, units 160, 40 orders. Typing 1240 over `Data!E2` (240) moved its revenue to $18,455 (`14`, `15`, `16`). |
+| Follow-up edit | **Edit “OpenUI 1”** with "Add a pie chart that splits the total paid into principal and interest" returned only `root` and `pieChart`; the merged program was drawn through the op diff, so only the ops that differ were written (`19`). |
+| Layout | 1280 to 1920 px: grid left, pane right. At 900 px and below the pane stacks under the grid (`20`, `21`). |
+
+Two fixes came out of this. The in-memory workbook did not evaluate formulas other than `SUBTOTAL`, so a chart whose series were Excel formulas (the Budget cash line) read zeros there; it now evaluates every formula the add-in writes and recalculates after each write, and charts read their source range live, as Excel's do. And the pane did not name a selection on the sample `Data` sheet, because that sheet is in the registry; it now treats a data sheet like the person's own, as `describeSelection` already did.
 
 ## Hosted sideload (verified in Excel on the web)
 

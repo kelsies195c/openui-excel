@@ -20,6 +20,10 @@
   li { margin: 8px 0; }
   .btn { display: inline-block; background: var(--green); color: #fff; text-decoration: none; padding: 12px 20px; border-radius: 10px; font-weight: 600; margin: 4px 10px 4px 0; }
   .btn.ghost { background: #fff; color: var(--green); border: 1px solid var(--line); }
+  .cta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 4px; margin: 0 0 28px; }
+  .btn.big { font-size: 20px; padding: 16px 30px; border-radius: 12px; box-shadow: 0 10px 26px rgba(33,115,70,.28); }
+  .btn.big:hover { background: #1b5f3a; }
+  .cta .note { margin: 6px 0 0; flex-basis: 100%; }
   code { background: #fff; border: 1px solid var(--line); border-radius: 6px; padding: 1px 6px; font-size: 15px; }
   .note { color: var(--muted); font-size: 15px; margin-top: 14px; }
   footer { margin-top: 56px; color: var(--muted); font-size: 14px; border-top: 1px solid var(--line); padding-top: 18px; }
@@ -31,9 +35,15 @@
   <h1>OpenUI for <span>Excel</span></h1>
   <p class="lead">Describe what you need and a live model draws it on the sheet as real cells, Tables, charts, dropdowns and formulas that keep working after the model is gone.</p>
 
+  <div class="cta">
+    <a class="btn big" href="/playground">Try it in your browser</a>
+    <a class="btn ghost" href="#excel">Run it in real Excel</a>
+    <p class="note">One click, no Excel and no sideload: the same renderer and runtime draw on an in-memory workbook in this page.</p>
+  </div>
+
   <video src="/story.mp4" poster="/poster.jpg" controls playsinline preload="none"></video>
 
-  <h2>Try it in Excel on the web</h2>
+  <h2 id="excel">Run it in real Excel</h2>
   <p>
     <a class="btn" href="/manifest.xml" download="openui-excel-manifest.xml">Download manifest.xml</a>
     <a class="btn ghost" href="https://github.com/kelsies195c/openui-excel">Source on GitHub</a>
@@ -46,7 +56,7 @@
   </ol>
   <p class="note">The live model is open-weights qwen3-next-80b behind a rate-limited proxy on this site. The demos replay recorded programs and work without it.</p>
 
-  <footer>Built for Burn The Chat with OpenUI. The add-in is this page's <code>/taskpane</code>; it only runs inside Excel.</footer>
+  <footer>Built for Burn The Chat with OpenUI. The add-in is this page's <code>/taskpane</code>, which runs inside Excel; <code>/playground</code> runs the same pane and renderer in the browser.</footer>
 </main>
 </body>
 </html>

@@ -25,6 +25,21 @@ The Copilot column comes from Microsoft's own documentation, linked in `NOTES.md
 
 ## 1. Judge quick start
 
+### Try it in your browser
+
+Open **<https://openui-excel.pages.dev/playground>**. No Excel, no account, no sideload. The page runs the add-in's own pane, session, renderer and runtime, drawing on the in-memory workbook the test suite uses instead of `Excel.run`, and shows that workbook as a sheet with column letters, row numbers, a formula bar and sheet tabs.
+
+- Click a demo: **SaaS metrics**, **Sales**, **Budget**, **Your data**, **Spec tour**, **Links & ask**, then **Budget edit**. Each streams onto its own `OpenUI <n>` tab, statement by statement, and the **Program** tab streams the source.
+- Click a cell: the formula bar shows its value or its formula, such as `=PMT(((E4/100)/12),(I4*12),-(A4))` for a loan payment. Type into a cream input cell and press Enter, pick from a dropdown with its arrow, click a button cell. The metrics, tables and charts that depend on it are recalculated and redrawn through the same session code the add-in uses in Excel.
+- **Your data**: after the demo, open the **Data** tab, drag over `A1:E41`, type "Dashboard of this" and click **Draw on the sheet**. Edit a revenue cell on **Data** and the dashboard follows.
+- A prompt goes to the live model through `/api/chat` on the same origin, as in the add-in. **Edit “OpenUI n”** sends a follow-up that patches only the changed statements.
+
+![The browser playground: a loan calculator drawn by the live model, then edited](preview/playground/19-loan-follow-up-edit.png)
+
+How it maps to Excel is under Architecture, Browser playground. Screenshots of every step are in `preview/playground/`.
+
+### Run it in real Excel
+
 You need Excel on the web (a Microsoft account is enough) and a place that serves this add-in over HTTPS. Excel refuses a plain HTTP sideload.
 
 1. Build the static task pane: `npm run build`. The files land in `dist/`.
@@ -49,7 +64,7 @@ The same proxy is `worker/index.ts`. The hosted copy at `https://openui-excel.pa
 
 ```bash
 npm install --no-audit --no-fund
-npm run dev        # Vite on http://127.0.0.1:3000, plain HTTP
+npm run dev        # Vite on http://127.0.0.1:3000, plain HTTP; the playground is /playground.html
 ```
 
 Excel needs HTTPS for a sideload. Serve the same Vite server over HTTPS by pointing it at a certificate you already trust (no CA is installed by this repo), and give the dev proxy the model settings in its own environment:
@@ -71,7 +86,7 @@ The key stays in the server process. The browser only calls `/api/chat`. Without
 | `npm run preview` | Replay the three demos into HTML and PNG under `preview/` |
 | `npm run preview -- budget` | One demo |
 | `npm run prompt` | Regenerate `src/library/system-prompt.txt` (no selection) and `system-prompt-data.txt` (with a selection) |
-| `npm run build` | Stamp `manifest.xml`, then write `dist/` |
+| `npm run build` | Stamp `manifest.xml`, then write `dist/`: `taskpane.html` and `playground.html` |
 
 Fixtures are read from `OPENUI_FIXTURES`, then `spec/fixtures/1.0`, then `../vendor/openui/spec/fixtures/1.0`.
 
@@ -96,6 +111,18 @@ flowchart LR
 4. `src/office/apply.ts` writes that diff in one `Excel.run`. The hidden `_openui_data` sheet holds a registry of the sheets OpenUI created (id, name, drawn rows, saved program) and one block of chart data per sheet, so redrawing one sheet never touches another's charts. If Excel refuses a frame, the session clears its own sheet and draws the whole program again, so buttons and inputs line up again.
 5. Selecting a button cell runs its action, then the selection moves back to `A1` so the same cell can be clicked again. Editing an input or a dropdown writes the value back into the store and the dependents are drawn again. One session per sheet; a replaced or deleted sheet's session removes its event handlers.
 6. Where a Metric or a chart series is a pure function of those bound cells, the cell also gets an Excel formula (`+ - * /`, comparisons, `IF`, `SUM`, `AVERAGE`, `MIN`, `MAX`, `ROUND`, `ABS`, `ROUNDDOWN`, `ROUNDUP`, `POWER`, `PMT`).
+
+### Browser playground
+
+`playground.html` mounts the same pane module as `taskpane.html` (`src/taskpane/pane.ts`). The only difference is what the pane is given: in Excel the host is `Excel.run` and the events are Office's (`src/taskpane/main.ts`); in the playground the host is the in-memory workbook `src/office/fake-excel.ts`, the one the tests have always used, and its events (`src/playground/main.ts`). Sessions, the renderer, the op diff, `applyFrame`, the registry, `writeOrders`, `describeSelection` and the repair turn are the same code.
+
+The grid (`src/playground/grid.ts`) only reads the workbook's state and turns a person's actions into the events Excel raises. A click or a drag is a selection change: the sheet's `onSelectionChanged` handlers get the address, so a button cell runs its action, and `getSelectedRange` returns the range for **Your data**. Typing a value or picking from a dropdown is a cell edit: the workbook stores the typed value as Excel reads it, recalculates its formulas, and fires `onChanged` with `triggerSource` "Unknown", which the session turns into a store update and a redraw.
+
+The workbook evaluates the formulas the add-in writes (`src/office/calc.ts`): the transpiler's output (`PMT`, `IF`, arithmetic, comparisons and the rest of the list above), `SUBTOTAL(109 | 101, …)` totals rows, and sheet-qualified references to `_openui_data`. Charts read their source range live, as Excel's do, and the grid draws them from it (`src/playground/charts.ts`).
+
+What differs from Excel: the grid is drawn with HTML and SVG, not Excel's canvas; fonts fall back when Aptos is not installed; a typed date stays text; charts, cells and tables cannot be resized or restyled by hand.
+
+### Checks after a model turn
 
 After a model turn the pane checks the program: parser errors, a `$name` that is never declared, a `Query` stored in a `$` variable, and a statement that uses its own name. If any is found it sends them back once and merges the patch with `mergeStatements`. It does not retry after that. Fields that are not columns of the range read are shown as a warning in the pane.
 
@@ -155,4 +182,5 @@ lang-core prints `Unexpected unmapped Comp node: Query` while it evaluates a `Qu
 - The manifest asks for ExcelApi 1.8 (data validation, `getRangeByIndexes`, sheet events). Verified in Excel on the web; Excel on Windows and Mac were not tried.
 - The demo tools `sales`, `metrics` and `save_budget` exist only for the recorded demos; the model is never offered them.
 - The per-IP rate limit is per process (Vite) or per isolate (Worker), not global.
+- The browser playground draws on an in-memory workbook that emulates Excel; the add-in itself was verified in Excel on the web.
 - This repository does not deploy anything. See `DEPLOY.md`.

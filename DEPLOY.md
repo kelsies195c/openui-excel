@@ -28,7 +28,7 @@ cp manifest.xml dist/manifest.xml
 cp preview/video/openui-excel-story.mp4 dist/story.mp4
 ```
 
-`npm run build` runs the conformance suite, stamps `manifest.xml` and writes `dist/`. The stamped `manifest.xml` is the file judges upload with **Insert, Add-ins, Upload My Add-in**, and the copy in `dist/` makes it downloadable from the landing page (`public/index.html`), which also plays the story video.
+`npm run build` runs the conformance suite, stamps `manifest.xml` and writes `dist/`: the add-in pane (`taskpane.html`) and the browser playground (`playground.html`, the second Vite input), which share one bundle. The stamped `manifest.xml` is the file judges upload with **Insert, Add-ins, Upload My Add-in**, and the copy in `dist/` makes it downloadable from the landing page (`public/index.html`), which also plays the story video.
 
 ## 2. Deploy
 
@@ -43,9 +43,10 @@ The proxy rejects any `Origin` other than `OPENUI_ALLOWED_ORIGIN`, accepts only 
 ```bash
 curl -s -o /dev/null -w '%{http_code}\n' https://openui-excel.pages.dev/taskpane.html          # 308 to /taskpane, which Office follows
 curl -s -o /dev/null -w '%{http_code}\n' -X POST https://openui-excel.pages.dev/api/chat       # 403, no Origin
+curl -s -o /dev/null -w '%{http_code}\n' https://openui-excel.pages.dev/playground              # 200, the browser playground
 ```
 
-Then sideload `manifest.xml` in Excel on the web and click **SaaS metrics** (offline), then draw a prompt (model).
+Then open `https://openui-excel.pages.dev/playground` and click **SaaS metrics**, then draw a prompt: the playground posts to the same `/api/chat`, from the allowed origin. Then sideload `manifest.xml` in Excel on the web and do the same there.
 
 ## Teardown
 
