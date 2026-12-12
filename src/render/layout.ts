@@ -532,9 +532,11 @@ function paintTable(node: El, row: number, col: number, _cols: number, ctx: Ctx)
   const rows = Array.from({ length: height }, (_, index) =>
     columns.map((column) => column.data[index] ?? null),
   );
-  const numeric = columns.map(
-    (column) => column.data.length > 0 && column.data.every((value) => typeof value === "number"),
-  );
+  const numeric = columns.map((column) => {
+    const numbers = column.data.filter((value): value is number => typeof value === "number");
+    // Rates (0.024) are numeric but a SUM totals row misreads them. Sum amounts and counts.
+    return numbers.length > 0 && numbers.length === column.data.length && numbers.some((value) => Math.abs(value) >= 2);
+  });
   const totals = numeric.some(Boolean);
   const name = tableName(node.statementId);
   const table: TableOp = { kind: "table", name, row, col, headers, rows, totals, numeric };

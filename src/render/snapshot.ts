@@ -1,0 +1,41 @@
+export interface CellSnapshot {
+  row: number;
+  col: number;
+  text: string;
+  fill: string | null;
+  color: string | null;
+  bold: boolean;
+  italic: boolean;
+  size: number | null;
+  align: string | null;
+  formula: string | null;
+  numFmt: string | null;
+  borders: Partial<Record<"top" | "bottom" | "left" | "right", string>>;
+  mergeRows: number;
+  mergeCols: number;
+  hidden: boolean;
+}
+
+export interface ChartSnapshot {
+  id: string;
+  type: string;
+  title: string;
+  row: number;
+  col: number;
+  rows: number;
+  cols: number;
+  labels: string[];
+  series: { name: string; values: number[] }[];
+}
+
+export interface SheetSnapshot {
+  name: string;
+  showGridlines: boolean;
+  colWidth: number;
+  rows: number;
+  cols: number;
+  cells: CellSnapshot[];
+  charts: ChartSnapshot[];
+  tables: { name: string; row: number; col: number; rows: number; cols: number }[];
+  rowHeights: number[];
+}

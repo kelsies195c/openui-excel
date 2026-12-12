@@ -1,0 +1,11 @@
+[
+  "$region = \"All\"\n",
+  "root = Sheet(\"Sales by region\", [filter, charts, table])\n",
+  "filter = Select(\"region\", [SelectItem(\"All\", \"All regions\"), SelectItem(\"West\", \"West\"), SelectItem(\"East\", \"East\"), SelectItem(\"North\", \"North\")], $region)\n",
+  "data = Query(\"sales\", { region: $region }, { rows: [{ region: \"West\", rep: \"Ada\", amount: 42000 }, { region: \"West\", rep: \"Ben\", amount: 31000 }, { region: \"East\", rep: \"Cio\", amount: 28000 }, { region: \"North\", rep: \"Dia\", amount: 19000 }] })\n",
+  "shown = $region == \"All\" ? data.rows : @Filter(data.rows, \"region\", \"==\", $region)\n",
+  "charts = Stack([columns, donut], \"row\")\n",
+  "columns = Chart(\"column\", \"Amount by rep\", shown.rep, [{ name: \"Amount\", values: shown.amount }])\n",
+  "donut = Chart(\"donut\", \"Share by region\", shown.region, [{ name: \"Amount\", values: shown.amount }])\n",
+  "table = Table([Col(\"Region\", shown.region), Col(\"Rep\", shown.rep), Col(\"Amount\", shown.amount)])\n"
+]
