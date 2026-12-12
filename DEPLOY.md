@@ -25,9 +25,10 @@ npm ci
 OPENUI_SOURCE_LOCATION=https://openui-excel.pages.dev npm run build
 npx esbuild worker/index.ts --bundle --format=esm --outfile=dist/_worker.js
 cp manifest.xml dist/manifest.xml
+cp preview/video/openui-excel-story.mp4 dist/story.mp4
 ```
 
-`npm run build` runs the conformance suite, stamps `manifest.xml` and writes `dist/`. The stamped `manifest.xml` is the file judges upload with **Insert, Add-ins, Upload My Add-in**, and the copy in `dist/` makes it downloadable from the site.
+`npm run build` runs the conformance suite, stamps `manifest.xml` and writes `dist/`. The stamped `manifest.xml` is the file judges upload with **Insert, Add-ins, Upload My Add-in**, and the copy in `dist/` makes it downloadable from the landing page (`public/index.html`), which also plays the story video.
 
 ## 2. Deploy
 
