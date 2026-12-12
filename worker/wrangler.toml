@@ -1,5 +1,8 @@
 name = "openui-excel"
 main = "index.ts"
+
+# Same hostname as the Pages site, so the pane posts to /api/chat on its own origin.
+routes = [{ pattern = "openui-excel.pages.dev/api/*", zone_name = "example.com" }]
 compatibility_date = "2024-12-01"
 
 # The API key is a secret, not a var:
