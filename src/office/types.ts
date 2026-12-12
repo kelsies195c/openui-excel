@@ -5,6 +5,7 @@ export interface ExcelContext {
   workbook: {
     worksheets: {
       getActiveWorksheet(): ExcelSheet;
+      getItem(name: string): ExcelSheet;
       getItemOrNullObject(name: string): ExcelSheet;
       add(name: string): ExcelSheet;
     };
@@ -21,18 +22,29 @@ export interface ExcelSheet {
   tables: {
     add(range: ExcelRange, hasHeaders: boolean): ExcelTable;
     getItem(name: string): ExcelTable;
+    load(properties: string): void;
+    items: ExcelTable[];
   };
   charts: {
     add(type: string, source: ExcelRange, seriesBy: string): ExcelChart;
     getItem(name: string): ExcelChart;
+    load(properties: string): void;
+    items: ExcelChart[];
   };
   onSelectionChanged: { add(handler: (args: { address: string }) => void): void };
-  onChanged: { add(handler: (args: { address: string; details?: { value?: unknown } }) => void): void };
+  onChanged: { add(handler: (args: ChangedArgs) => void): void };
+}
+
+export interface ChangedArgs {
+  address: string;
+  /** ExcelApi 1.14: "ThisLocalAddin" when this add-in wrote the cell. */
+  triggerSource?: string;
+  details?: { valueAfter?: unknown };
 }
 
 export interface ExcelRange {
   values: (string | number | boolean | null)[][];
-  formulas: string[][];
+  formulas: (string | number)[][];
   numberFormat: string[][];
   format: {
     fill: { color: string };
@@ -41,11 +53,15 @@ export interface ExcelRange {
     wrapText: boolean;
     columnWidth: number;
     rowHeight: number;
+    useStandardHeight: boolean;
     borders: {
       getItem(edge: string): { style: string; color: string };
     };
   };
-  dataValidation: { rule: { list?: { inCellDropDown: boolean; source: string } } | null };
+  dataValidation: {
+    rule: { list?: { inCellDropDown: boolean; source: string } } | null;
+    clear(): void;
+  };
   load(properties: string): void;
   merge(): void;
   unmerge(): void;
@@ -57,14 +73,17 @@ export interface ExcelTable {
   name: string;
   style: string;
   showTotals: boolean;
-  columns: { getItemAt(index: number): { totalsCalculation: string } };
+  getTotalRowRange(): ExcelRange;
   delete(): void;
 }
 
 export interface ExcelChart {
   name: string;
+  chartType: string;
   title: { text: string };
+  legend: { visible: boolean };
   delete(): void;
+  setData(source: ExcelRange, seriesBy: string): void;
   setPosition(start: ExcelRange, end: ExcelRange): void;
 }
 

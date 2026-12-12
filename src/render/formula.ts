@@ -194,7 +194,10 @@ export function applyFormulas(
       const chart = ops.find((op) => op.kind === "chart" && op.id === node.statementId);
       const formulas = seriesFormulas(node.props.series, scope);
       if (chart?.kind === "chart" && formulas) {
-        chart.series = chart.series.map((series, index) => ({ ...series, formulas: formulas[index] }));
+        // A pie that merged repeated labels no longer lines up with the source list. Keep its numbers.
+        chart.series = chart.series.map((series, index) =>
+          formulas[index]?.length === series.values.length ? { ...series, formulas: formulas[index] } : series,
+        );
       }
     }
     for (const value of Object.values(node.props)) {

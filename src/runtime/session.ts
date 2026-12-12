@@ -16,7 +16,7 @@ import {
   type Store,
 } from "@openuidev/lang-core";
 import { excelLibrary } from "../library/excel";
-import { applyFrame } from "../office/apply";
+import { applyFrame, describeError, resetSheet } from "../office/apply";
 import type { ExcelHost, ExcelSheet } from "../office/types";
 import { parseAddress, toA1 } from "../render/address";
 import { applyFormulas, statementExprs } from "../render/formula";
@@ -24,21 +24,33 @@ import { renderTree } from "../render/layout";
 import { diffOps, type BindingOp, type ButtonOp, type Op } from "../render/ops";
 import { createTools } from "./tools";
 
+export interface FrameInfo {
+  /** Milliseconds spent in Excel.run for this frame. */
+  ms: number;
+  ops: number;
+  final: boolean;
+}
+
 export interface SessionOptions {
   sheetName?: string;
   /** Apply at most once per interval while chunks are arriving. The last chunk always applies. */
   intervalMs?: number;
-  onFrame?: () => void;
+  onFrame?: (info: FrameInfo) => void;
   onAction?: (event: ActionEvent) => void;
+  /** A frame that failed in the background. The next frame redraws from a clean region. */
+  onError?: (message: string) => void;
 }
 
 export interface Session {
   replay(chunks: string[]): Promise<void>;
-  /** Push one streamed piece. Resolves after the apply it schedules, if any. */
+  /**
+   * Push one streamed piece. A middle piece schedules a throttled frame and resolves after it; its
+   * errors go to onError. The last piece applies at once and rejects if Excel refuses the frame.
+   */
   push(chunk: string, isLast: boolean): Promise<void>;
-  /** Wait until tool calls have settled and the sheet shows their results. */
+  /** Wait until edits and tool calls have settled and the sheet shows their results. */
   idle(): Promise<void>;
-  /** Drop the current program and clear the region it drew. */
+  /** Drop the current program and clear what the last render drew on the sheet. */
   begin(): Promise<void>;
   /** Parser and validation errors for the current program, with hints for a model. */
   errors(): OpenUIError[];
@@ -49,26 +61,34 @@ export interface Session {
 const PARK = toA1(0, 12);
 
 export function createSession(host: ExcelHost, options: SessionOptions = {}): Session {
-  const interval = options.intervalMs ?? 200;
+  const interval = options.intervalMs ?? 250;
   let parser = createStreamingParser(excelLibrary.toJSONSchema(), excelLibrary.root);
   let store: Store = createStore();
   let queries: QueryManager = createQueryManager(createTools(host));
-  let lastOps: Op[] = [];
+  /** What the sheet shows. null means unknown: the next frame resets the region and draws everything. */
+  let lastOps: Op[] | null = null;
+  let sheetName: string | null = null;
+  let watchedSheet: string | null = null;
   let source = "";
   let ended = false;
-  let applying = false;
+  let running: Promise<void> | null = null;
   let again = false;
-  let watched = false;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let waiters: Array<() => void> = [];
   let pending: Promise<void> = Promise.resolve();
 
+  const report = (error: unknown) => {
+    options.onError?.(describeError(error));
+  };
   const onQueries = () => {
-    void flush(ended);
+    flush(ended).catch(report);
   };
   queries.subscribe(onQueries);
 
   function restart(): void {
+    if (timer) clearTimeout(timer);
+    timer = null;
+    releaseWaiters();
     queries.dispose();
     queries = createQueryManager(createTools(host));
     queries.subscribe(onQueries);
@@ -76,6 +96,7 @@ export function createSession(host: ExcelHost, options: SessionOptions = {}): Se
     parser = createStreamingParser(excelLibrary.toJSONSchema(), excelLibrary.root);
     source = "";
     ended = false;
+    lastOps = null;
   }
 
   function contextFor(result: ParseResult): EvaluationContext {
@@ -116,37 +137,74 @@ export function createSession(host: ExcelHost, options: SessionOptions = {}): Se
       if (op.kind === "binding") cells.set(op.target, toA1(op.row, op.col));
     }
     applyFormulas(frame.ops, frame.anchors, result.root, { cells, resolve: statementExprs(source) });
-    const diff = diffOps(lastOps, frame.ops);
-    await applyFrame(host, diff, frame, options.sheetName, (sheet) => watch(sheet));
-    lastOps = frame.ops;
-    options.onFrame?.();
+    const started = Date.now();
+    try {
+      if (lastOps === null || sheetName === null) {
+        sheetName = await resetSheet(host, options.sheetName);
+        lastOps = [];
+      }
+      const diff = diffOps(lastOps, frame.ops);
+      if (diff.added.length + diff.updated.length + diff.removed.length === 0) return;
+      await applyFrame(host, diff, frame, sheetName, watch);
+      lastOps = frame.ops;
+    } catch (error) {
+      lastOps = null;
+      throw error;
+    }
+    options.onFrame?.({ ms: Date.now() - started, ops: frame.ops.length, final });
   }
 
-  async function flush(final: boolean): Promise<void> {
+  function flush(final: boolean): Promise<void> {
     ended = ended || final;
-    if (applying) {
+    if (running) {
       again = true;
-      return;
+      return running;
     }
-    applying = true;
-    try {
-      do {
-        again = false;
-        await draw(ended);
-      } while (again);
-    } finally {
-      applying = false;
-    }
+    running = (async () => {
+      try {
+        do {
+          again = false;
+          await draw(ended);
+        } while (again);
+      } finally {
+        running = null;
+      }
+    })();
+    return running;
+  }
+
+  /** At most one frame per interval. Frames that pile up behind a slow Excel.run collapse into one. */
+  function schedule(): Promise<void> {
+    return new Promise((resolve) => {
+      waiters.push(resolve);
+      if (timer) return;
+      timer = setTimeout(() => {
+        timer = null;
+        const waiting = waiters;
+        waiters = [];
+        flush(false)
+          .catch(report)
+          .finally(() => waiting.forEach((done) => done()));
+      }, interval);
+    });
+  }
+
+  function releaseWaiters(): void {
+    const waiting = waiters;
+    waiters = [];
+    for (const done of waiting) done();
   }
 
   function watch(sheet: ExcelSheet): void {
-    if (watched) return;
-    watched = true;
+    if (watchedSheet === sheetName) return;
+    watchedSheet = sheetName;
     sheet.onSelectionChanged.add((event) => {
-      pending = onSelect(event.address);
+      pending = onSelect(event.address).catch(report);
     });
     sheet.onChanged.add((event) => {
-      pending = onEdit(event.address, event.details?.value);
+      // Our own writes fire this too. Only a person's edit should reach the store.
+      if (event.triggerSource === "ThisLocalAddin") return;
+      pending = onEdit(event.address, event.details).catch(report);
     });
   }
 
@@ -156,9 +214,8 @@ export function createSession(host: ExcelHost, options: SessionOptions = {}): Se
   }
 
   async function onSelect(address: string): Promise<void> {
-    if (applying) return;
     const at = hit(address);
-    if (!at) return;
+    if (!at || !lastOps) return;
     const button = lastOps.find(
       (op): op is ButtonOp =>
         op.kind === "button" &&
@@ -175,24 +232,36 @@ export function createSession(host: ExcelHost, options: SessionOptions = {}): Se
     await park();
   }
 
-  async function onEdit(address: string, value: unknown): Promise<void> {
-    if (applying) return;
+  async function onEdit(address: string, details?: { valueAfter?: unknown }): Promise<void> {
     const at = hit(address);
-    if (!at) return;
+    if (!at || !lastOps) return;
     const binding = lastOps.find(
       (op): op is BindingOp => op.kind === "binding" && op.row === at.row && op.col === at.col,
     );
     if (!binding) return;
-    store.set(binding.target, coerce(store.get(binding.target), value, binding));
+    const raw = details && "valueAfter" in details ? details.valueAfter : await readCell(binding.row, binding.col);
+    const next = coerce(store.get(binding.target), raw, binding);
+    if (Object.is(next, store.get(binding.target))) return;
+    store.set(binding.target, next);
     await flush(true);
   }
 
+  async function readCell(row: number, col: number): Promise<unknown> {
+    if (!sheetName) return null;
+    const name = sheetName;
+    return host.run(async (context) => {
+      const range = context.workbook.worksheets.getItem(name).getRangeByIndexes(row, col, 1, 1);
+      range.load("values");
+      await context.sync();
+      return range.values[0]?.[0] ?? null;
+    });
+  }
+
   async function park(): Promise<void> {
+    if (!sheetName) return;
+    const name = sheetName;
     await host.run(async (context) => {
-      const sheet = options.sheetName
-        ? context.workbook.worksheets.getItemOrNullObject(options.sheetName)
-        : context.workbook.worksheets.getActiveWorksheet();
-      sheet.getRangeByIndexes(0, 12, 1, 1).select();
+      context.workbook.worksheets.getItem(name).getRangeByIndexes(0, 12, 1, 1).select();
       await context.sync();
     });
   }
@@ -258,12 +327,6 @@ export function createSession(host: ExcelHost, options: SessionOptions = {}): Se
     if (step.type === "run") queries.invalidate([step.statementId]);
   }
 
-  function finishWaiters(): void {
-    const waiting = waiters;
-    waiters = [];
-    for (const resolve of waiting) resolve();
-  }
-
   return {
     async replay(chunks: string[]) {
       for (let index = 0; index < chunks.length; index++) {
@@ -277,19 +340,10 @@ export function createSession(host: ExcelHost, options: SessionOptions = {}): Se
     push(chunk: string, isLast: boolean) {
       source += chunk;
       parser.push(chunk, isLast);
-      if (isLast) {
-        if (timer) clearTimeout(timer);
-        timer = null;
-        return flush(true).then(() => finishWaiters());
-      }
-      return new Promise((resolve) => {
-        waiters.push(resolve);
-        if (timer) return;
-        timer = setTimeout(() => {
-          timer = null;
-          flush(false).then(() => finishWaiters());
-        }, interval);
-      });
+      if (!isLast) return schedule();
+      if (timer) clearTimeout(timer);
+      timer = null;
+      return flush(true).finally(releaseWaiters);
     },
     async idle() {
       await pending;

@@ -108,6 +108,36 @@ describe("layout", () => {
   });
 });
 
+describe("tables and charts", () => {
+  it("formats table columns and totals amounts by sum and rates by average", () => {
+    const frame = draw(
+      'root = Table([Col("Month", ["Jan", "Feb"]), Col("MRR", [72000, 75400]), Col("Churn", [0.031, 0.029]), Col("Year", [2025, 2026])])',
+    );
+    const table = frame.ops.find((op) => op.kind === "table");
+    expect(table).toMatchObject({
+      totals: true,
+      formats: [null, '"$"#,##0', "0.0%", "0"],
+      summary: [null, "sum", "average", null],
+    });
+  });
+
+  it("draws one donut slice per label", () => {
+    const frame = draw(
+      'root = Chart("donut", "Share", ["West", "West", "East"], [{ name: "Amount", values: [1, 2, 4] }])',
+    );
+    const chart = frame.ops.find((op) => op.kind === "chart");
+    expect(chart).toMatchObject({ labels: ["West", "East"], series: [{ name: "Amount", values: [3, 4] }] });
+  });
+
+  it("left-aligns a metric value under its label and formats a bound amount", () => {
+    const metric = draw('root = Metric("MRR", 84200)');
+    expect(metric.ops.find((op) => op.kind === "cell" && op.value === 84200)).toMatchObject({ align: "left" });
+    const input = draw('$spend = 42000\nroot = Input("monthly_spend", "", $spend)');
+    expect(input.ops.find((op) => op.kind === "cell" && op.value === "Monthly spend")).toBeTruthy();
+    expect(input.ops.find((op) => op.kind === "cell" && op.value === 42000)).toMatchObject({ numFmt: '"$"#,##0' });
+  });
+});
+
 describe("op diff", () => {
   it("emits only the cell that changed", () => {
     const before = draw('root = Stack([a, b])\na = Text("One")\nb = Text("Two")');

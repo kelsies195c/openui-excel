@@ -28,6 +28,58 @@ describe("fake excel apply", () => {
     expect(fake.value("Notes", 0, 0)).toBe(notes);
   });
 
+  it("writes a totals row that sums amounts, averages rates, and formats both", async () => {
+    const fake = createFakeExcel();
+    const chunks = JSON.parse(readFileSync("demos/saas.oui", "utf8")) as string[];
+    await createSession(fake, { intervalMs: 0 }).replay(chunks);
+    const cells = fake.snapshot().cells;
+    const mrr = cells.find((cell) => cell.formula === "=SUBTOTAL(109,OpenUI_table[MRR])");
+    const churn = cells.find((cell) => cell.formula === "=SUBTOTAL(101,OpenUI_table[Churn])");
+    expect(mrr?.text).toBe("472100");
+    expect(mrr?.numFmt).toBe('"$"#,##0');
+    expect(Number(churn?.text)).toBeCloseTo(0.0272, 4);
+    expect(churn?.numFmt).toBe("0.0%");
+    expect(cells.find((cell) => cell.text === "72000")?.numFmt).toBe('"$"#,##0');
+  });
+
+  it("clears the previous demo, its table and its charts, before the next one", async () => {
+    const fake = createFakeExcel();
+    const session = createSession(fake, { intervalMs: 0 });
+    for (const name of ["saas", "sales", "budget"]) {
+      const chunks = JSON.parse(readFileSync(`demos/${name}.oui`, "utf8")) as string[];
+      await session.begin();
+      await session.replay(chunks);
+      await session.idle();
+    }
+    const sheet = fake.snapshot();
+    expect(sheet.tables).toEqual([]);
+    expect(sheet.charts.map((chart) => chart.id)).toEqual(["OpenUI_chart"]);
+    const texts = sheet.cells.map((cell) => cell.text);
+    expect(texts).toContain("Budget planner");
+    for (const stale of ["SaaS metrics", "Sales by region", "Ada", "Total", "All regions"]) expect(texts).not.toContain(stale);
+    expect(sheet.cells.every((cell) => !cell.validation)).toBe(true);
+  });
+
+  it("reports a refused frame, then redraws from a clean region", async () => {
+    const fake = createFakeExcel();
+    const errors: string[] = [];
+    let refuse = false;
+    const flaky = {
+      supports: fake.supports,
+      run: <T>(batch: Parameters<typeof fake.run<T>>[0]) =>
+        refuse ? Promise.reject(new Error("InvalidArgument")) : fake.run(batch),
+    };
+    const session = createSession(flaky, { intervalMs: 1, onError: (message) => errors.push(message) });
+    await session.begin();
+    refuse = true;
+    await session.push('root = Sheet("S", [a])\n', false);
+    expect(errors).toEqual(["InvalidArgument"]);
+    await expect(session.push('a = Text("x")\n', true)).rejects.toThrow("InvalidArgument");
+    refuse = false;
+    await session.idle();
+    expect(fake.snapshot().cells.map((cell) => cell.text)).toContain("x");
+  });
+
   it("drops a cleared cell and leaves an older sheet alone", async () => {
     const fake = createFakeExcel();
     const session = createSession(fake, { intervalMs: 0 });

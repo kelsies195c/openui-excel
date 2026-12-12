@@ -1,4 +1,4 @@
-import type { ExcelChart, ExcelContext, ExcelHost, ExcelRange, ExcelSheet, ExcelTable } from "../src/office/types";
+import type { ChangedArgs, ExcelChart, ExcelContext, ExcelHost, ExcelRange, ExcelSheet, ExcelTable } from "../src/office/types";
 import type { CellSnapshot, ChartSnapshot, SheetSnapshot } from "../src/render/snapshot";
 import { toA1 } from "../src/render/address";
 
@@ -133,6 +133,15 @@ export function createFakeExcel(options?: { excelApi18?: boolean }): FakeExcel {
         worksheets: {
           getActiveWorksheet: () => handle(ensure(active), ctx),
           getItemOrNullObject: (name: string) => handle(sheets.get(name) ?? null, ctx),
+          getItem: (name: string) => {
+            const found = sheets.get(name) ?? null;
+            if (!found) {
+              ctx.queue(() => {
+                throw new Error(`ItemNotFound: worksheet ${name}`);
+              });
+            }
+            return handle(found, ctx);
+          },
           add: (name: string) => {
             active = active || name;
             return handle(ensure(name), ctx);
@@ -168,10 +177,22 @@ export function createFakeExcel(options?: { excelApi18?: boolean }): FakeExcel {
       tables: {
         add: (source, hasHeaders) => addTable(data, ctx, source, hasHeaders),
         getItem: (name) => tableHandle(data, ctx, name),
+        items: [],
+        load() {
+          ctx.queue(() => {
+            sheet.tables.items = (data?.tables ?? []).map((table) => tableHandle(data, ctx, table.name));
+          });
+        },
       },
       charts: {
         add: (type, source, _seriesBy) => addChart(data, ctx, type, source),
         getItem: (name) => chartHandle(data, ctx, name),
+        items: [],
+        load() {
+          ctx.queue(() => {
+            sheet.charts.items = (data?.charts ?? []).map((chart) => chartHandle(data, ctx, chart.id));
+          });
+        },
       },
       onSelectionChanged: {
         add(handler: (args: { address: string }) => void) {
@@ -179,8 +200,8 @@ export function createFakeExcel(options?: { excelApi18?: boolean }): FakeExcel {
         },
       },
       onChanged: {
-        add(handler: (args: { address: string; details?: { value?: unknown } }) => void) {
-          data?.changed.push((address, value) => handler({ address, details: { value } }));
+        add(handler: (args: ChangedArgs) => void) {
+          data?.changed.push((address, value) => handler({ address, triggerSource: "Unknown", details: { valueAfter: value } }));
         },
       },
     } as ExcelSheet;
@@ -214,6 +235,7 @@ export function createFakeExcel(options?: { excelApi18?: boolean }): FakeExcel {
         cell(ensure(active), row, col).value = value as Cell["value"];
       }
       for (const handler of ensure(active).changed) handler(address, value);
+      // A person's edit. The add-in's own writes never reach these handlers.
     },
   };
   return fake;
@@ -228,6 +250,7 @@ function range(
   col: number,
   rowCount: number,
   colCount: number,
+  evaluateFormula?: (formula: string) => number | undefined,
 ): ExcelRange {
   const write = (fn: (cell: Cell, r: number, c: number) => void) => {
     ctx.queue(() => {
@@ -298,11 +321,23 @@ function range(
           for (let r = row; r < row + rowCount; r++) data.rowHeights.set(r, value);
         });
       },
+      set useStandardHeight(value: boolean) {
+        ctx.queue(() => {
+          if (!data || !value) return;
+          for (let r = row; r < row + rowCount; r++) data.rowHeights.delete(r);
+        });
+      },
       borders: {
         getItem(edge: string) {
           const side = edge.replace("Edge", "").toLowerCase() as "top" | "bottom" | "left" | "right";
           return {
-            style: "None",
+            set style(value: string) {
+              if (value !== "None") return;
+              ctx.queue(() => {
+                if (!data) return;
+                paintBorder(data, row, col, rowCount, colCount, side, null);
+              });
+            },
             set color(value: string) {
               ctx.queue(() => {
                 if (!data) return;
@@ -317,6 +352,11 @@ function range(
       set rule(value: { list?: { source: string } } | null) {
         write((item) => {
           item.validation = value?.list?.source ?? null;
+        });
+      },
+      clear() {
+        write((item) => {
+          item.validation = null;
         });
       },
     },
@@ -390,12 +430,20 @@ function range(
     },
   });
   Object.defineProperty(api, "formulas", {
-    set(matrix: string[][]) {
+    set(matrix: (string | number)[][]) {
       ctx.queue(() => {
         if (!data) return;
         matrix.forEach((line, r) => {
           line.forEach((formula, c) => {
-            take(data, row + r, col + c).formula = formula;
+            const target = take(data, row + r, col + c);
+            if (typeof formula === "string" && formula.startsWith("=")) {
+              target.formula = formula;
+              const computed = evaluateFormula?.(formula);
+              if (computed !== undefined) target.value = computed;
+            } else {
+              target.formula = null;
+              target.value = formula === "" ? null : formula;
+            }
           });
         });
       });
@@ -434,7 +482,7 @@ function paintBorder(
   rowCount: number,
   colCount: number,
   side: "top" | "bottom" | "left" | "right",
-  color: string,
+  color: string | null,
 ): void {
   for (let r = row; r < row + rowCount; r++) {
     for (let c = col; c < col + colCount; c++) {
@@ -443,7 +491,9 @@ function paintBorder(
         (side === "bottom" && r === row + rowCount - 1) ||
         (side === "left" && c === col) ||
         (side === "right" && c === col + colCount - 1);
-      if (onEdge) take(sheet, r, c).borders[side] = color;
+      if (!onEdge) continue;
+      if (color) take(sheet, r, c).borders[side] = color;
+      else delete take(sheet, r, c).borders[side];
     }
   }
 }
@@ -462,13 +512,58 @@ function addTable(
     rows: box.rowCount,
     cols: box.colCount,
   };
-  const api = {
+  ctx.queue(() => {
+    data?.tables.push(table);
+  });
+  return tableApi(data, ctx, () => table, (name) => {
+    table.name = name;
+  });
+}
+
+function tableHandle(data: SheetData | null, ctx: { queue(job: () => void): void }, name: string): ExcelTable {
+  return tableApi(data, ctx, () => data?.tables.find((table) => table.name === name) ?? null, () => {});
+}
+
+/** SUBTOTAL(109 | 101, Table[Column]) over a fake table: the two totals functions the applier writes. */
+function subtotal(data: SheetData, formula: string): number | undefined {
+  const match = /^=SUBTOTAL\((109|101),([A-Za-z0-9_]+)\[(.+)\]\)$/.exec(formula);
+  if (!match) return undefined;
+  const table = data.tables.find((item) => item.name === match[2]);
+  if (!table) return undefined;
+  const header = match[3].replace(/'(.)/g, "$1");
+  let index = -1;
+  for (let c = 0; c < table.cols; c++) {
+    if (String(take(data, table.row, table.col + c).value) === header) index = c;
+  }
+  if (index < 0) return undefined;
+  const values: number[] = [];
+  for (let r = 1; r < table.rows; r++) {
+    const value = take(data, table.row + r, table.col + index).value;
+    if (typeof value === "number") values.push(value);
+  }
+  const sum = values.reduce((total, value) => total + value, 0);
+  return match[1] === "109" ? sum : values.length ? sum / values.length : 0;
+}
+
+function tableApi(
+  data: SheetData | null,
+  ctx: { queue(job: () => void): void },
+  find: () => TableData | null,
+  rename: (name: string) => void,
+): ExcelTable {
+  let name = "";
+  return {
+    get name() {
+      return find()?.name ?? name;
+    },
     set name(value: string) {
-      table.name = value;
+      name = value;
+      rename(value);
     },
     set style(_value: string) {
       ctx.queue(() => {
-        if (!data) return;
+        const table = find();
+        if (!data || !table) return;
         for (let c = 0; c < table.cols; c++) {
           const header = take(data, table.row, table.col + c);
           header.bold = true;
@@ -477,58 +572,53 @@ function addTable(
       });
     },
     set showTotals(value: boolean) {
+      // Like Excel: the totals row says "Total" in the first column and sums the last one.
       ctx.queue(() => {
-        if (!data || !value) return;
+        const table = find();
+        if (!data || !table || !value) return;
         const label = take(data, table.row + table.rows, table.col);
-        if (label.value == null || label.value === "") label.value = "Total";
+        label.value = "Total";
         label.bold = true;
+        const lastHeader = String(take(data, table.row, table.col + table.cols - 1).value);
+        const last = take(data, table.row + table.rows, table.col + table.cols - 1);
+        last.formula = `=SUBTOTAL(109,${table.name}[${lastHeader}])`;
+        last.value = subtotal(data, last.formula) ?? null;
       });
     },
-    columns: {
-      getItemAt(index: number) {
-        return {
-          set totalsCalculation(calc: string) {
-            ctx.queue(() => {
-              if (!data || calc !== "Sum") return;
-              let sum = 0;
-              for (let r = 1; r < table.rows; r++) {
-                const value = take(data, table.row + r, table.col + index).value;
-                if (typeof value === "number") sum += value;
-              }
-              const total = take(data, table.row + table.rows, table.col + index);
-              total.value = sum;
-              total.bold = true;
-            });
-          },
-        };
-      },
+    getTotalRowRange() {
+      const table = find();
+      if (!table) throw new Error("table has no totals row yet");
+      return range(data, ctx, table.row + table.rows, table.col, 1, table.cols, (formula) =>
+        data ? subtotal(data, formula) : undefined,
+      );
     },
     delete() {
       ctx.queue(() => {
-        if (!data) return;
+        const table = find();
+        if (!data || !table) return;
         data.tables = data.tables.filter((item) => item !== table);
       });
     },
-  };
-  ctx.queue(() => {
-    data?.tables.push(table);
-  });
-  return api as unknown as ExcelTable;
+  } as ExcelTable;
 }
 
-function tableHandle(data: SheetData | null, ctx: { queue(job: () => void): void }, name: string): ExcelTable {
-  return {
-    name,
-    style: "",
-    showTotals: false,
-    columns: { getItemAt: () => ({ totalsCalculation: "" }) },
-    delete() {
-      ctx.queue(() => {
-        if (!data) return;
-        data.tables = data.tables.filter((table) => table.name !== name);
-      });
-    },
-  } as ExcelTable;
+function readChart(chart: ChartData, source: ExcelRange): void {
+  const box = source as unknown as { row: number; col: number; rowCount: number; colCount: number };
+  const sheet = sheetOf(source);
+  const labels: string[] = [];
+  const series: { name: string; values: number[] }[] = [];
+  for (let c = 1; c < box.colCount; c++) {
+    const name = take(sheet, box.row, box.col + c).value;
+    const values: number[] = [];
+    for (let r = 1; r < box.rowCount; r++) {
+      const value = take(sheet, box.row + r, box.col + c).value;
+      values.push(typeof value === "number" ? value : Number(value) || 0);
+      if (c === 1) labels.push(String(take(sheet, box.row + r, box.col).value ?? ""));
+    }
+    series.push({ name: String(name ?? `Series ${c}`), values });
+  }
+  chart.labels = labels;
+  chart.series = series;
 }
 
 function addChart(
@@ -537,7 +627,6 @@ function addChart(
   type: string,
   source: ExcelRange,
 ): ExcelChart {
-  const box = source as unknown as { row: number; col: number; rowCount: number; colCount: number };
   const chart: ChartData = {
     id: "chart",
     type,
@@ -551,48 +640,67 @@ function addChart(
   };
   ctx.queue(() => {
     if (!data) return;
-    const labels: string[] = [];
-    const series: { name: string; values: number[] }[] = [];
-    const width = box.colCount;
-    for (let c = 1; c < width; c++) {
-      const name = take(sheetOf(source), box.row, box.col + c).value;
-      const values: number[] = [];
-      for (let r = 1; r < box.rowCount; r++) {
-        const value = take(sheetOf(source), box.row + r, box.col + c).value;
-        values.push(typeof value === "number" ? value : Number(value) || 0);
-        if (c === 1) labels.push(String(take(sheetOf(source), box.row + r, box.col).value ?? ""));
-      }
-      series.push({ name: String(name ?? `Series ${c}`), values });
-    }
-    chart.labels = labels;
-    chart.series = series;
+    readChart(chart, source);
     data.charts.push(chart);
+    chartSheets.set(chart, data);
   });
+  return chartApi(ctx, () => chart);
+}
+
+function chartApi(ctx: { queue(job: () => void): void }, find: () => ChartData | null): ExcelChart {
+  const later = (job: (chart: ChartData) => void) =>
+    ctx.queue(() => {
+      const chart = find();
+      if (!chart) throw new Error("ItemNotFound: chart");
+      job(chart);
+    });
   return {
+    get name() {
+      return find()?.id ?? "";
+    },
     set name(value: string) {
-      chart.id = value;
+      later((chart) => {
+        chart.id = value;
+      });
+    },
+    set chartType(value: string) {
+      later((chart) => {
+        chart.type = value;
+      });
     },
     title: {
       set text(value: string) {
-        chart.title = value;
+        later((chart) => {
+          chart.title = value;
+        });
       },
     },
+    legend: { visible: true },
+    setData(source: ExcelRange) {
+      later((chart) => readChart(chart, source));
+    },
     delete() {
+      later(() => {});
       ctx.queue(() => {
-        if (!data) return;
-        data.charts = data.charts.filter((item) => item !== chart);
+        const chart = find();
+        const sheet = chart ? chartSheets.get(chart) : undefined;
+        if (sheet) sheet.charts = sheet.charts.filter((item) => item !== chart);
       });
     },
     setPosition(start: ExcelRange, end: ExcelRange) {
       const a = start as unknown as { row: number; col: number };
       const b = end as unknown as { row: number; col: number };
-      chart.row = a.row;
-      chart.col = a.col;
-      chart.rows = b.row - a.row + 1;
-      chart.cols = b.col - a.col + 1;
+      later((chart) => {
+        chart.row = a.row;
+        chart.col = a.col;
+        chart.rows = b.row - a.row + 1;
+        chart.cols = b.col - a.col + 1;
+      });
     },
   } as ExcelChart;
 }
+
+const chartSheets = new WeakMap<ChartData, SheetData>();
 
 function sheetOf(source: ExcelRange): SheetData {
   const found = rangeSheet.get(source as object);
@@ -601,19 +709,7 @@ function sheetOf(source: ExcelRange): SheetData {
 }
 
 function chartHandle(data: SheetData | null, ctx: { queue(job: () => void): void }, name: string): ExcelChart {
-  return {
-    name,
-    title: { text: "" },
-    delete() {
-      ctx.queue(() => {
-        if (!data) return;
-        data.charts = data.charts.filter((chart) => chart.id !== name);
-      });
-    },
-    setPosition() {
-      /* gone */
-    },
-  } as ExcelChart;
+  return chartApi(ctx, () => data?.charts.find((chart) => chart.id === name) ?? null);
 }
 
 function snap(sheet: SheetData): SheetSnapshot {
@@ -624,7 +720,7 @@ function snap(sheet: SheetData): SheetSnapshot {
     const [row, col] = key.split(",").map(Number);
     rows = Math.max(rows, row + item.mergeRows);
     cols = Math.max(cols, col + item.mergeCols);
-    const marked = item.value != null || item.fill || item.formula || item.hidden || Object.keys(item.borders).length > 0;
+    const marked = item.value != null || item.fill || item.formula || item.hidden || item.validation || Object.keys(item.borders).length > 0;
     if (!marked) continue;
     cells.push({
       row,
@@ -638,6 +734,7 @@ function snap(sheet: SheetData): SheetSnapshot {
       align: item.align,
       formula: item.formula,
       numFmt: item.numFmt,
+      validation: item.validation,
       borders: item.borders,
       mergeRows: item.mergeRows,
       mergeCols: item.mergeCols,

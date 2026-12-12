@@ -50,7 +50,10 @@ export interface TableOp {
   headers: string[];
   rows: (string | number | boolean | null)[][];
   totals: boolean;
-  numeric: boolean[];
+  /** Number format per column, or null for text. */
+  formats: (string | null)[];
+  /** Totals row function per column: amounts sum, rates average, labels and ids get none. */
+  summary: ("sum" | "average" | null)[];
 }
 
 export interface ChartSeries {

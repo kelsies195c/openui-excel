@@ -4,11 +4,14 @@ import budget from "../../demos/budget.oui?raw";
 import prompt from "../library/system-prompt.txt?raw";
 import { officeHost } from "../office/excel";
 import type { ExcelHost } from "../office/types";
-import { createSession, type Session } from "../runtime/session";
+import { describeError } from "../office/apply";
+import { createSession, type FrameInfo, type Session } from "../runtime/session";
 import { healRequest, streamChat, type ChatMessage } from "./stream";
 import "./pane.css";
 
 const DEMOS: Record<string, string> = { saas, sales, budget };
+/** Gap between recorded chunks, close to a model's pace. Frames are throttled separately. */
+const CHUNK_MS = 180;
 const STORAGE = "openui-excel.settings";
 
 interface Settings {
@@ -20,6 +23,14 @@ interface Settings {
 const app = document.getElementById("app");
 let session: Session | null = null;
 let busy = false;
+let frames: FrameInfo[] = [];
+
+/** Timings of the last run, for anyone looking at the pane from devtools. */
+declare global {
+  interface Window {
+    openuiRun?: { demo: string; ms: number; frames: FrameInfo[]; error?: string };
+  }
+}
 
 function boot(): void {
   if (!app) return;
@@ -148,7 +159,13 @@ function sheet(): Session | null {
   const host = excelHost();
   if (!host) return null;
   session ??= createSession(host, {
-    intervalMs: 200,
+    intervalMs: 250,
+    onFrame(info) {
+      frames.push(info);
+    },
+    onError(message) {
+      setStatus(`Excel refused a frame: ${message}. Redrawing.`, true);
+    },
     onAction(event) {
       if (event.type === "open_url" && event.params.url) window.open(String(event.params.url), "_blank", "noopener");
       else if (event.humanFriendlyMessage) setStatus(event.humanFriendlyMessage);
@@ -163,24 +180,39 @@ async function play(name: string): Promise<void> {
   setBusy(true);
   writeStream("");
   const live = sheet();
+  const started = Date.now();
+  frames = [];
   try {
     if (!live) {
       writeStream(chunks.join(""));
       setStatus("Open this add-in in Excel to draw on the sheet.");
       return;
     }
-    setStatus("Streaming onto the sheet.");
+    setStatus("Clearing the last render.");
     await live.begin();
+    setStatus("Streaming onto the sheet.");
     let shown = "";
     for (let index = 0; index < chunks.length; index++) {
       shown += chunks[index];
       writeStream(shown);
-      await live.push(chunks[index], index === chunks.length - 1);
+      const last = index === chunks.length - 1;
+      if (last) {
+        setStatus("Finishing the sheet.");
+        await live.push(chunks[index], true);
+      } else {
+        // Frames are throttled inside the session; the stream does not wait for Excel.
+        void live.push(chunks[index], false);
+        await new Promise((resolve) => setTimeout(resolve, CHUNK_MS));
+      }
     }
     await live.idle();
-    setStatus("On the sheet.");
+    const seconds = ((Date.now() - started) / 1000).toFixed(1);
+    setStatus(`On the sheet in ${seconds} s, ${frames.length} frames. Edit an input or pick from a dropdown.`);
+    window.openuiRun = { demo: name, ms: Date.now() - started, frames };
   } catch (error) {
-    setStatus(error instanceof Error ? error.message : "The demo failed.", true);
+    const message = describeError(error);
+    window.openuiRun = { demo: name, ms: Date.now() - started, frames, error: message };
+    setStatus(`Excel error: ${message}`, true);
   } finally {
     setBusy(false);
   }
@@ -235,7 +267,7 @@ async function askModel(text: string): Promise<void> {
     await live.idle();
     setStatus("On the sheet.");
   } catch (error) {
-    setStatus(error instanceof Error ? error.message : "The request failed.", true);
+    setStatus(describeError(error), true);
   } finally {
     setBusy(false);
   }

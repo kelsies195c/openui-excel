@@ -351,6 +351,7 @@ function paintMetric(node: El, row: number, col: number, cols: number, ctx: Ctx)
       value: value ?? null,
       numFmt: value == null ? undefined : style.numFmt,
       font: font({ bold: true, size: theme.size.metric, color: style.color }),
+      align: "left",
     },
     ctx,
   );
@@ -410,7 +411,7 @@ function paintInput(node: El, row: number, col: number, cols: number, ctx: Ctx):
       kind: "cell",
       row,
       col,
-      value: field,
+      value: caption(field),
       font: font({ size: theme.size.label, color: theme.colors.label }),
     },
     ctx,
@@ -425,6 +426,8 @@ function paintInput(node: El, row: number, col: number, cols: number, ctx: Ctx):
       row: row + 1,
       col,
       value: asNumber ?? text(shown),
+      numFmt: asNumber == null || empty ? undefined : metricStyle(field, asNumber).numFmt,
+      align: "left",
       fill: theme.colors.input,
       font: font({
         size: theme.size.body,
@@ -457,7 +460,7 @@ function paintSelect(node: El, row: number, col: number, cols: number, ctx: Ctx)
       kind: "cell",
       row,
       col,
-      value: field,
+      value: caption(field),
       font: font({ size: theme.size.label, color: theme.colors.label }),
     },
     ctx,
@@ -487,6 +490,12 @@ function paintSelect(node: El, row: number, col: number, cols: number, ctx: Ctx)
   });
   rememberBinding(node, row + 1, col, "select", ctx, options);
   return 2;
+}
+
+/** "monthly_spend" → "Monthly spend". The prop stays the form field name. */
+function caption(name: string): string {
+  const spaced = name.replace(/[_-]+/g, " ").trim();
+  return spaced.charAt(0).toUpperCase() + spaced.slice(1);
 }
 
 function rememberBinding(
@@ -532,16 +541,35 @@ function paintTable(node: El, row: number, col: number, _cols: number, ctx: Ctx)
   const rows = Array.from({ length: height }, (_, index) =>
     columns.map((column) => column.data[index] ?? null),
   );
-  const numeric = columns.map((column) => {
-    const numbers = column.data.filter((value): value is number => typeof value === "number");
-    // Rates (0.024) are numeric but a SUM totals row misreads them. Sum amounts and counts.
-    return numbers.length > 0 && numbers.length === column.data.length && numbers.some((value) => Math.abs(value) >= 2);
-  });
-  const totals = numeric.some(Boolean);
+  const kinds = columns.map((column) => columnKind(column.label, column.data));
+  const formats = kinds.map((kind) => kind.format);
+  const summary = kinds.map((kind) => kind.summary);
+  const totals = summary.some(Boolean);
   const name = tableName(node.statementId);
-  const table: TableOp = { kind: "table", name, row, col, headers, rows, totals, numeric };
+  const table: TableOp = { kind: "table", name, row, col, headers, rows, totals, formats, summary };
   ctx.ops.push(table);
   return 1 + rows.length + (totals ? 1 : 0);
+}
+
+/**
+ * A column's number format and totals function, from its label and values.
+ * Rates (0.024, or a label like "Churn") show as 0.0% and average. Amounts and counts sum.
+ * Ids and years get neither a sum nor a thousands separator.
+ */
+function columnKind(
+  label: string,
+  data: (string | number | boolean | null)[],
+): { format: string | null; summary: TableOp["summary"][number] } {
+  const numbers = data.filter((value): value is number => typeof value === "number");
+  if (numbers.length === 0 || numbers.length !== data.length) return { format: null, summary: null };
+  if (/\b(id|year|zip|rank|no)\b|#/i.test(label)) return { format: "0", summary: null };
+  const largest = Math.max(...numbers.map(Math.abs));
+  const fractional = numbers.some((value) => !Number.isInteger(value));
+  const style = metricStyle(label, largest);
+  if (style.numFmt === "0.0%" || (fractional && largest < 1)) return { format: "0.0%", summary: "average" };
+  if (style.numFmt === "0.0") return { format: "0.0", summary: "average" };
+  if (style.numFmt === '"$"#,##0') return { format: style.numFmt, summary: "sum" };
+  return { format: fractional ? "#,##0.00" : "#,##0", summary: "sum" };
 }
 
 function tableName(statementId: string | undefined): string {
@@ -553,8 +581,9 @@ function tableName(statementId: string | undefined): string {
 function paintChart(node: El, row: number, col: number, cols: number, ctx: Ctx): number {
   const chartType = node.props.type;
   const type = isChartType(chartType) ? chartType : "column";
-  const labels = list(node.props.labels).map((label) => text(label));
-  const series = seriesOf(node.props.series, text(node.props.title) || "Series");
+  let labels = list(node.props.labels).map((label) => text(label));
+  let series = seriesOf(node.props.series, text(node.props.title) || "Series");
+  if (type === "pie" || type === "donut") ({ labels, series } = oneSlicePerLabel(labels, series));
   const rows = 12;
   const chart: ChartOp = {
     kind: "chart",
@@ -570,6 +599,21 @@ function paintChart(node: El, row: number, col: number, cols: number, ctx: Ctx):
   };
   ctx.ops.push(chart);
   return rows;
+}
+
+/** A pie with "West" twice draws two West slices. Sum repeated labels into one slice. */
+function oneSlicePerLabel(labels: string[], series: ChartOp["series"]): { labels: string[]; series: ChartOp["series"] } {
+  if (new Set(labels).size === labels.length) return { labels, series };
+  const order = [...new Set(labels)];
+  return {
+    labels: order,
+    series: series.map((item) => ({
+      name: item.name,
+      values: order.map((label) =>
+        labels.reduce((sum, other, index) => (other === label ? sum + (item.values[index] ?? 0) : sum), 0),
+      ),
+    })),
+  };
 }
 
 function isChartType(value: unknown): value is ChartOp["chartType"] {

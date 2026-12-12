@@ -10,6 +10,8 @@ export interface CellSnapshot {
   align: string | null;
   formula: string | null;
   numFmt: string | null;
+  /** Data-validation list source, when the cell is a dropdown. */
+  validation: string | null;
   borders: Partial<Record<"top" | "bottom" | "left" | "right", string>>;
   mergeRows: number;
   mergeCols: number;
