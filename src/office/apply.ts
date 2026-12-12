@@ -251,6 +251,8 @@ function placeChart(sheet: ExcelSheet, op: ChartOp, chart: ReturnType<ExcelSheet
   chart.setPosition(rangeOf(sheet, op.row, op.col), rangeOf(sheet, op.row + op.rows - 1, op.col + op.cols - 1));
   const many = op.series.length > 1 || op.chartType === "pie" || op.chartType === "donut";
   chart.legend.visible = many;
+  // Keep the category labels at the bottom when a series goes below zero.
+  if (op.chartType !== "pie" && op.chartType !== "donut") chart.axes.categoryAxis.tickLabelPosition = "Low";
 }
 
 /** Series colors only stick after the chart exists, so this runs in a second sync. */
@@ -362,7 +364,11 @@ export async function applyFrame(
     const charts = [...diff.added, ...diff.updated].filter((op): op is ChartOp => op.kind === "chart");
     if (charts.length > 0) {
       for (const op of charts) colorChart(sheet.charts.getItem(chartName(op)), op);
-      await context.sync();
+      try {
+        await context.sync();
+      } catch {
+        // Colors are cosmetic. A chart whose series differ from the program keeps Excel's own colors.
+      }
     }
   });
 }

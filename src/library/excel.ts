@@ -217,6 +217,8 @@ export const excelPromptOptions: PromptOptions = {
     "Bind every Input and Select to a $variable: Input(name, placeholder, $var) and Select(name, [SelectItem(value, label), ...], $var).",
     "Chart type is bar, column, line, area, pie, or donut. series entries are { name, values }.",
     "A Table is Table([Col(label, values), ...]). Numeric columns get a totals row.",
+    'There is no @Range and there are no list comprehensions. A series over periods is @Each([0, 1, 2, 3, 4, 5], "i", expression using i), with the numbers written out. Labels are a list of strings written out. Every name you use must be defined by its own statement, and every statement must be reachable from root.',
+    'There is no group-by. To total by category, write the category names from the sample as a list and use @Each(["A", "B"], "c", @Sum(@Filter(data.rows, "field", "==", c).amount)). A Chart has exactly one series per measure: [{ name, values }], where values is a list of numbers, and labels is a list of the same length.',
     "Use operators and @Sum @Avg @Min @Max @Round @Abs @Floor @Ceil for numbers that should remain Excel formulas.",
     "Prefer Query(...) over copied numbers when a tool can supply the data.",
     "When the user selected a range, call Query(\"read_range\", { address: \"Sheet!A1:B2\" }, { rows: [] }) and derive every number with @Sum, @Count, @Avg, @Filter, or @Each on data.rows. Never paste the sample into the program.",
@@ -249,11 +251,24 @@ export const excelPromptOptions: PromptOptions = {
       'chart = Chart("column", "Amount by rep", shown.rep, [{ name: "Amount", values: shown.amount }])',
     ].join("\n"),
     [
+      "$cash = 120000",
+      "$burn = 8000",
+      'root = Sheet("Cash runway", [chart])',
+      'values = @Each([0, 1, 2, 3, 4, 5], "i", $cash - $burn * i)',
+      'chart = Chart("area", "Cash by month", ["M0", "M1", "M2", "M3", "M4", "M5"], [{ name: "Cash", values: values }])',
+    ].join("\n"),
+    [
       'root = Sheet("Orders", [total, table])',
       'data = Query("read_range", { address: "Data!A1:E41" }, { rows: [] })',
       'shown = @Filter(data.rows, "region", "==", "West")',
       'total = Metric("Revenue", @Sum(shown.revenue))',
       'table = Table([Col("Product", shown.product), Col("Revenue", shown.revenue)])',
+    ].join("\n"),
+    [
+      'root = Sheet("By product", [chart])',
+      'data = Query("read_range", { address: "Data!A1:E41" }, { rows: [] })',
+      'sums = @Each(["Chair", "Desk", "Lamp"], "p", @Sum(@Filter(data.rows, "product", "==", p).revenue))',
+      'chart = Chart("column", "Revenue by product", ["Chair", "Desk", "Lamp"], [{ name: "Revenue", values: sums }])',
     ].join("\n"),
   ],
   toolExamples: [

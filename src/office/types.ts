@@ -99,6 +99,7 @@ export interface ExcelChart {
   chartType: string;
   title: { text: string };
   legend: { visible: boolean };
+  axes: { categoryAxis: { tickLabelPosition: string } };
   series: {
     getItemAt(index: number): {
       points: { getItemAt(index: number): { format: { fill: { setSolidColor(color: string): void } } } };

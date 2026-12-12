@@ -37,11 +37,35 @@ summary:focus-visible {
   gap: 12px;
 }
 
+header {
+  padding-bottom: 10px;
+  border-bottom: 3px solid #0e6b67;
+}
+
 header h1 {
   margin: 0;
   font-size: 20px;
   font-weight: 650;
   letter-spacing: -0.02em;
+}
+
+header h1::before {
+  content: "";
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 8px;
+  border-radius: 2px;
+  background: #c4a35a;
+}
+
+.caption {
+  margin: 4px 0 -4px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #5e6a78;
 }
 
 header p {
@@ -69,6 +93,15 @@ header p {
 .demos button {
   background: #ffffff;
   color: #0e6b67;
+  font-weight: 550;
+}
+
+.demos button:hover:not(:disabled) {
+  background: #e7f0ef;
+}
+
+.draw:hover:not(:disabled) {
+  background: #0b5754;
 }
 
 .draw {
@@ -93,7 +126,7 @@ input {
   width: 100%;
   border: 1px solid #d5dce3;
   border-radius: 4px;
-  background: #fff8e8;
+  background: #ffffff;
   padding: 8px;
 }
 
@@ -128,15 +161,22 @@ summary {
 #status {
   min-height: 1.2em;
   margin: 0;
-  color: #5e6a78;
+  padding: 8px 10px;
+  border-radius: 4px;
+  background: #f3f6f8;
+  color: #1b2430;
   font-size: 13px;
 }
 
 #status.error {
+  background: #fdecec;
   color: #b42318;
 }
 
 footer {
+  margin-top: auto;
+  padding-top: 8px;
+  border-top: 1px solid #d5dce3;
   color: #5e6a78;
   font-size: 12px;
 }
@@ -156,4 +196,18 @@ footer {
   font-family: "Aptos Mono", "Cascadia Mono", "Segoe UI Mono", ui-monospace, monospace;
   font-size: 12px;
   line-height: 1.45;
+}
+
+.row {
+  display: flex;
+  gap: 6px;
+}
+
+.secondary {
+  border: 1px solid #d5dce3;
+  background: #ffffff;
+  color: #1b2430;
+  border-radius: 4px;
+  padding: 6px 10px;
+  cursor: pointer;
 }

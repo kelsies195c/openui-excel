@@ -48,9 +48,10 @@ describe("model stream", () => {
     expect(opened).toEqual(["office:https://example.com", "window:https://example.com/docs"]);
   });
 
-  it("asks for a patch only when an error has a message and a hint", () => {
+  it("asks for a patch when an error has a message, hint or not", () => {
     expect(healRequest([{ message: "Missing title", hint: "Sheet(title*, children*)" }])).toContain("Sheet(title*");
-    expect(healRequest([{ message: "Missing title" }])).toBeNull();
+    expect(healRequest([{ message: "Missing title" }])).toContain("Missing title");
+    expect(healRequest([{ hint: "x" }])).toBeNull();
     expect(healRequest([{ message: "Loose", hint: "x", severity: "warning" }])).toBeNull();
   });
 

@@ -37,7 +37,7 @@ let frames: FrameInfo[] = [];
 /** Timings of the last run, for anyone looking at the pane from devtools. */
 declare global {
   interface Window {
-    openuiRun?: { demo: string; ms: number; frames: FrameInfo[]; error?: string; changed?: string[] };
+    openuiRun?: { demo: string; ms: number; frames: FrameInfo[]; error?: string; changed?: string[]; errors?: string[] };
   }
 }
 
@@ -86,6 +86,22 @@ function boot(): void {
   draw.textContent = "Draw on the sheet";
   draw.addEventListener("click", () => void askModel(box.value));
 
+  const fresh = document.createElement("button");
+  fresh.type = "button";
+  fresh.id = "fresh";
+  fresh.className = "secondary";
+  fresh.textContent = "Start over";
+  fresh.title = "Forget the current program so the next prompt draws a new sheet instead of editing this one";
+  fresh.addEventListener("click", () => {
+    session = null;
+    sessionKey = "";
+    writeStream("");
+    setStatus("Next prompt draws a new sheet.");
+  });
+  const row = document.createElement("div");
+  row.className = "row";
+  row.append(draw, fresh);
+
   const details = document.createElement("details");
   const summary = document.createElement("summary");
   summary.textContent = "Custom endpoint";
@@ -128,7 +144,13 @@ function boot(): void {
   const footer = document.createElement("footer");
   footer.textContent = conformanceLabel(stamp);
 
-  app.append(header, demos, ask, draw, details, status, program, footer);
+  const caption = (text: string) => {
+    const p = document.createElement("p");
+    p.className = "caption";
+    p.textContent = text;
+    return p;
+  };
+  app.append(header, caption("Demos"), demos, caption("Ask the model"), ask, row, status, program, details, footer);
 }
 
 function field(name: string, value: string, type: string): { label: HTMLLabelElement; input: HTMLInputElement } {
@@ -173,6 +195,10 @@ function setStatus(message: string, failed = false): void {
   if (!status) return;
   status.textContent = message;
   status.classList.toggle("error", failed);
+}
+
+function status0(): string {
+  return `On the sheet, ${frames.length} frames.`;
 }
 
 function setBusy(value: boolean): void {
@@ -437,7 +463,9 @@ async function askModel(text: string): Promise<void> {
     await live.idle();
     const seconds = ((Date.now() - started) / 1000).toFixed(1);
     setStatus(`On the sheet in ${seconds} s, ${frames.length} frames.`);
-    window.openuiRun = { demo: "model", ms: Date.now() - started, frames };
+    const issues = live.errors().map((error) => `${error.severity ?? "error"}: ${error.statementId ?? ""} ${error.message ?? ""}`);
+    window.openuiRun = { demo: "model", ms: Date.now() - started, frames, errors: issues };
+    if (issues.some((issue) => !issue.startsWith("warning"))) setStatus(`${status0()} Some statements have errors: ${issues.join("; ")}`);
   } catch (error) {
     const message = describeError(error);
     window.openuiRun = { demo: "model", ms: Date.now() - started, frames, error: message };

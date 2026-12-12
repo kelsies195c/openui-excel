@@ -141,7 +141,8 @@ function call(
 
 /** Prefix A1 refs so a formula on `_openui_data` reads the UI sheet. */
 export function qualifyFormula(formula: string, sheet: string): string {
-  return formula.replace(/([A-Z]+)(\d+)/g, `${sheet}!$1$2`);
+  // Quoted, because a sheet named "OpenUI 6" has a space and Excel would read it as something else.
+  return formula.replace(/([A-Z]+)(\d+)/g, `'${sheet.replace(/'/g, "''")}'!$1$2`);
 }
 
 interface RawEl {

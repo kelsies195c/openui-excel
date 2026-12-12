@@ -22,7 +22,7 @@ describe("bindings, buttons, and tools", () => {
     const spend = cell(fake.snapshot().cells, "42000");
     const runway = cell(fake.snapshot().cells, "12");
     expect(runway.formula).toContain(toA1(spend.row, spend.col));
-    expect(fake.snapshot("_openui_data").cells.some((item) => item.formula?.includes("Sheet1!"))).toBe(true);
+    expect(fake.snapshot("_openui_data").cells.some((item) => item.formula?.includes("'Sheet1'!"))).toBe(true);
 
     fake.triggerChanged(toA1(spend.row, spend.col), 50000);
     await session.idle();

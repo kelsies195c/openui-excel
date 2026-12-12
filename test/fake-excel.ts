@@ -763,6 +763,7 @@ function chartApi(ctx: { queue(job: () => void): void }, find: () => ChartData |
       },
     },
     legend: { visible: true },
+    axes: { categoryAxis: { tickLabelPosition: "NextToAxis" } },
     setData(source: ExcelRange) {
       later((chart) => readChart(chart, source));
     },

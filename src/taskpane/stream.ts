@@ -33,7 +33,7 @@ export function openExternal(url: string): void {
 
 /** One follow-up, and only when the parser left a message and a hint. */
 export function healRequest(errors: HealError[]): string | null {
-  const actionable = errors.filter((error) => error.severity !== "warning" && error.message && error.hint);
+  const actionable = errors.filter((error) => error.severity !== "warning" && error.message);
   if (actionable.length === 0) return null;
   const body = actionable.map((error) => ({
     message: error.message,
