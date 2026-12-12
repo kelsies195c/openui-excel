@@ -1,6 +1,6 @@
 # Status
 
-Local repository, not deployed (see `DEPLOY.md`). Everything below was checked in Excel on the web (ExcelApi up to 1.17 reported) through the Vite dev server, with the model behind the same-origin proxy. Screenshots of the latest round are in `preview/after/`.
+The hosted copy is `https://openui-excel.pages.dev` (see `DEPLOY.md`). Most of what follows was checked in Excel on the web (ExcelApi up to 1.17 reported) through the Vite dev server, with the model behind the same-origin proxy; the hosted sideload is its own section below. Screenshots of the latest round are in `preview/after/`.
 
 ## Checks
 
@@ -9,6 +9,14 @@ Local repository, not deployed (see `DEPLOY.md`). Everything below was checked i
 | `npm run typecheck` | passes |
 | `npm test` | 9 files, 77 tests, all passing, no network |
 | `npm run conformance` | upstream fixtures 59/59, renderer 55/55 (what these mean is in the README) |
+
+## Hosted sideload (verified in Excel on the web)
+
+| Item | How it was checked |
+| --- | --- |
+| Sideload from the hosted origin | `https://openui-excel.pages.dev/manifest.xml` was downloaded and uploaded with **Add-ins → More Add-ins → My Add-ins → Upload My Add-in**. The pane loaded from `https://openui-excel.pages.dev/taskpane`: Pages answers `/taskpane.html` with a 308 to `/taskpane`, and Office followed it and initialised (`Office.context.host` = `Excel`). |
+| Offline demo | **SaaS metrics** drew `OpenUI 2` in 10.1 s with no errors: MRR 84,200, ARR 1,010,400, net retention 1.18, churn 0.024, the six-month table and the MRR line chart (`preview/after/hosted-saas.png`). |
+| Live prompt through the Pages proxy | "A loan calculator with amount, rate and years" drew `OpenUI 3` in 6.4 s through `/api/chat` on the same origin, no repair turn. Read back: 250000, 6.5 %, 30 years; monthly payment `=PMT(((E4/100)/12),(I4*12),-(A4))` = 1,580.17, total interest 318,861.22, total paid 568,861.22, an area chart of the balance by year (`preview/after/hosted-loan.png`). |
 
 ## Correctness and safety (verified in Excel on the web)
 
@@ -60,4 +68,4 @@ Column widths follow the table content, buttons, inputs and metrics keep a cappe
 
 - Valid but wrong programs from the model (prompts 4 and 9) are drawn as written.
 - Formats and totals are inferred from labels; unusual labels can still be formatted wrong.
-- Excel on Windows and Mac, a hosted sideload and the Cloudflare Worker were not run.
+- Excel on Windows and Mac were not run.

@@ -40,7 +40,7 @@ The proxy rejects any `Origin` other than `OPENUI_ALLOWED_ORIGIN`, accepts only 
 ## 3. Check
 
 ```bash
-curl -s -o /dev/null -w '%{http_code}\n' https://openui-excel.pages.dev/taskpane.html          # 200
+curl -s -o /dev/null -w '%{http_code}\n' https://openui-excel.pages.dev/taskpane.html          # 308 to /taskpane, which Office follows
 curl -s -o /dev/null -w '%{http_code}\n' -X POST https://openui-excel.pages.dev/api/chat       # 403, no Origin
 ```
 

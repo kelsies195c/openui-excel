@@ -23,7 +23,7 @@ Verified in a real workbook:
 Not verified in a real workbook:
 
 - (Now verified, see STATUS.md: a real refusal, `Table.showTotals` under a merge, was reproduced and fixed, and the session redraws from scratch after any refusal.)
-- Excel on Windows or Mac, and the `manifest.xml` sideload from a hosted origin (the test used the localhost dev server).
+- Excel on Windows or Mac. (The sideload from the hosted origin was verified later, see STATUS.md.)
 
 The fake workbook in `test/fake-excel.ts` was updated with what Excel did: the default totals row, `getItem` failing at `sync` for a missing sheet or chart, `onChanged` for the add-in's own writes, `setData` on an existing chart.
 
@@ -44,7 +44,7 @@ Evaluating a `Query` prints `[openui] Unexpected unmapped Comp node: Query`. It 
 - Live model through the same-origin proxy: three prompts and several follow-ups, timings in STATUS.md.
 - Bar, column, line, area, pie and doughnut charts were all drawn (the tour reads back all six). Pie and doughnut slices take the theme series colours.
 - `@OpenUrl` was checked with `openBrowserWindow` stubbed, so no browser window opened. `@ToAssistant` fired a model turn from a cell click; the model's reply was a no-change patch once and a correct patch when asked directly, so that path depends on the model.
-- Still not tried: Excel on Windows or Mac, a hosted sideload, the Cloudflare Worker (written, bundles with esbuild, never run).
+- Still not tried: Excel on Windows or Mac. The hosted sideload and the proxy running as the Pages `_worker.js` were verified afterwards (STATUS.md, Hosted sideload).
 - The Chrome profile and certificate used for the rig hold a Microsoft session. Delete them when the work is done.
 
 ## Chart type changes in Excel on the web (checked 2026-12-12)
