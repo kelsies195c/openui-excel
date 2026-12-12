@@ -6,5 +6,6 @@
   "l5": "Select your own data, and ask for a dashboard.",
   "l6": "Edit the source cells, and the dashboard stays live.",
   "l7": "Follow up, and only what changed is redrawn.",
-  "l8": "Dropdowns, tables with totals, and charts. All native Excel."
+  "l8": "Dropdowns, tables with totals, and charts. All native Excel.",
+  "l9": "Unlike Copilot, it runs in free Excel with any model, builds a live app, and never writes your data."
 }

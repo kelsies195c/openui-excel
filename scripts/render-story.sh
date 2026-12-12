@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The story video in one command: preview/video/openui-excel-story.mp4 (about 60 s, 1920x1080,
+# The story video in one command: preview/video/openui-excel-story.mp4 (about 68 s, 1920x1080,
 # 30 fps, H.264 + AAC, voice-over and music) and review frames in preview/video/frames/.
 #
 #   ./scripts/render-story.sh                          # every step after the capture

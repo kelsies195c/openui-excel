@@ -420,6 +420,66 @@ const Objects: React.FC<{P: Props}> = ({P}) => {
 	);
 };
 
+// 7. Why not just Copilot: two columns, one row at a time as the voice names it. The Copilot
+// column is what Microsoft's own docs say (sources in NOTES.md); this add-in's column sits on a
+// white card.
+const ROWS: [string, string][] = [
+	['Paid Microsoft 365 plan', '*Free Excel on the web'],
+	['OpenAI or Anthropic models', '*Any model, open weights too'],
+	['Formulas, charts, PivotTables', 'A *live *app: inputs, filters, buttons'],
+	['Edits your sheets in place', '*Never writes your data'],
+];
+const ROW_AT = [1.6, 2.6, 3.75, 4.85]; // seconds into the beat, on the voice's words
+const COL_W = 820;
+const COL_H = 700;
+const Column: React.FC<{side: 0 | 1; a: number; b: number}> = ({side, a, b}) => {
+	const f = useCurrentFrame();
+	const head = side ? 'OpenUI for *Excel' : 'Copilot in Excel';
+	const bar = interpolate(f, [a + 14 + side * 4, a + 36 + side * 4], [0, 1], {...CLAMP, easing: OUT});
+	const gone = interpolate(f, [b - 12, b], [1, 0], CLAMP);
+	return (
+		<div style={{position: 'absolute', left: 0, top: 0, width: COL_W, height: COL_H}}>
+			<div style={{position: 'absolute', top: 44, width: '100%'}}>
+				<Words lines={[head]} starts={[a + 6 + side * 4]} end={b} size={50} weight={700} stagger={3} color={side ? C.ink : C.muted} />
+			</div>
+			<div style={{position: 'absolute', top: 124, left: (COL_W - 560 * bar) / 2, width: 560 * bar, height: 4, borderRadius: 2, background: side ? C.accent : 'rgba(123,118,107,0.45)', opacity: gone}} />
+			{ROWS.map((row, i) => {
+				const at = fr(TL.compare[0] + ROW_AT[i]) + side * 5;
+				const line = interpolate(f, [at, at + 20], [0, 1], {...CLAMP, easing: OUT});
+				return (
+					<React.Fragment key={i}>
+						<div style={{position: 'absolute', top: 186 + i * 124, width: '100%'}}>
+							<Words lines={[row[side]]} starts={[at]} end={b} size={38} weight={side ? 600 : 500} stagger={2} color={side ? C.ink : C.muted} />
+						</div>
+						{i < ROWS.length - 1 ? (
+							<div style={{position: 'absolute', top: 186 + i * 124 + 92, left: (COL_W - 640 * line) / 2, width: 640 * line, height: 1.5, background: 'rgba(28,36,32,0.09)', opacity: gone}} />
+						) : null}
+					</React.Fragment>
+				);
+			})}
+		</div>
+	);
+};
+const Compare: React.FC = () => {
+	const f = useCurrentFrame();
+	const [a, b] = TL.compare.map(fr);
+	const top = (H - COL_H) / 2 - 10;
+	return (
+		<>
+			<div style={{position: 'absolute', left: W / 2 - 60 - COL_W, top}}>
+				<Column side={0} a={a} b={b} />
+			</div>
+			<Float f={f} enter={a + 2} exit={b} cx={W / 2 + 60 + COL_W / 2} cy={top + COL_H / 2} w={COL_W} h={COL_H} push={0.015} radius={24}>
+				<Column side={1} a={a} b={b} />
+			</Float>
+			<div style={{position: 'absolute', left: 56, bottom: 44, fontFamily: MONO, fontSize: 19, color: C.muted, display: 'flex', alignItems: 'center', gap: 12, ...blurInOut(f, a + 30, b, {blur: 8, rise: 0, inDur: 14, outDur: 10})}}>
+				<span style={{width: 8, height: 8, borderRadius: 4, background: C.accent, opacity: 0.85}} />
+				Copilot column: Microsoft&apos;s Copilot in Excel docs, Dec 2026
+			</div>
+		</>
+	);
+};
+
 const Logo: React.FC = () => {
 	const f = useCurrentFrame();
 	const [a, b] = TL.logo.map(fr);
@@ -454,6 +514,7 @@ export const Story: React.FC<Props> = (P) => {
 			{within(f, 'follow', P) ? <Follow P={P} /> : null}
 			{within(f, 'donut', P) ? <Donut P={P} /> : null}
 			{within(f, 'objects', P) ? <Objects P={P} /> : null}
+			{f >= fr(TL.compare[0]) - 2 && f <= fr(TL.compare[1]) + 2 ? <Compare /> : null}
 			{f >= fr(TL.logo[0]) - 2 ? <Logo /> : null}
 			<Tag a={fb('loan', 0) + 10} b={fb('loan', P.loan.dur)} />
 			<Tag a={fb('data', 0) + 10} b={fb('data', P.data.dur)} />

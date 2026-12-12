@@ -10,7 +10,7 @@
 - **License:** CC0 (the page lists "License(s): CC0"; the author writes "You may use this
   however you like"). No attribution is required; it is credited here anyway.
 - Downloaded without an account by `scripts/render-story.sh` (step `music`), not committed.
-- Use: the first 60.5 s, 1.2 s fade-in, 3.5 s fade-out, levelled to a -28 LUFS bed and ducked
+- Use: the first 67.5 s, 1.2 s fade-in, 3.5 s fade-out, levelled to a -28 LUFS bed and ducked
   under the voice with `sidechaincompress` (`video/mix.py`).
 
 ## Voice
