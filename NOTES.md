@@ -11,18 +11,18 @@ Verified in a real workbook:
 - All three demos stream onto the sheet and the pane says done with its buttons enabled. SaaS 3.1 s, Sales 2.0 s, Budget 2.7 s (each was 40 s or more before frames were batched; SaaS never finished).
 - Each frame is one `Excel.run` with one `sync`, about 80–200 ms on the web. The reset at the start of a demo takes 0.4–3 s.
 - `showGridlines = false` (read back as `false`, no gridlines on screen).
-- Excel Tables with `TableStyleMedium2`, `$` and `%` column formats, and a totals row: `SUBTOTAL(109, …)` for amounts and `SUBTOTAL(101, …)` for rates. Excel's own default summed the last column (Churn), so every totals cell is written explicitly.
+- Excel Tables with `$` and `%` column formats. The totals row was first Excel's own (`showTotals`); Excel on the web refuses `showTotals` whenever a merged range sits below the table, so it is now plain cells under the table with `SUBTOTAL(109, …)` for the columns that add up.
 - Line, column, and doughnut charts bound to the hidden `_openui_data` sheet, with `$` axes from the source number format.
 - The data-validation dropdown: picking "West" from the list redraws both charts and the table. Typing "Last 90 days" into the SaaS period cell refetches the metrics.
 - Typing into an Input cell fires `worksheet.onChanged`. The store updates, the formulas Excel already recalculated stay, and the metric's number format follows the new value.
 - Excel calculating the transpiled formulas: `=(I4/E4)` for runway, `=(A4*6500)` for payroll, and chart sources such as `=(Sheet1!I4-(Sheet1!E4*5))`. Changing E4 from the API alone gave runway 6 without the add-in drawing.
-- A Button cell: selecting "Reset inputs" runs `@Reset`, redraws, and moves the selection to M1.
-- Switching demos deletes the earlier `OpenUI_*` tables and charts and clears the recorded region. No leftovers.
+- A Button cell: selecting "Reset inputs" runs `@Reset`, redraws, and moves the selection back to A1.
+- Every demo and prompt draws on its own new sheet; a redraw deletes only that sheet's `OpenUI_*` tables and charts and clears its recorded region.
 - The add-in's own writes fire `onChanged` with `triggerSource = "ThisLocalAddin"`. They are ignored.
 
 Not verified in a real workbook:
 
-- A frame that Excel refuses. The path (error in the pane, clean redraw on the next frame) is covered by a test with a host that rejects, but no real refusal was seen after the fixes.
+- (Now verified, see STATUS.md: a real refusal, `Table.showTotals` under a merge, was reproduced and fixed, and the session redraws from scratch after any refusal.)
 - Excel on Windows or Mac, and the `manifest.xml` sideload from a hosted origin (the test used the localhost dev server).
 
 The fake workbook in `test/fake-excel.ts` was updated with what Excel did: the default totals row, `getItem` failing at `sync` for a missing sheet or chart, `onChanged` for the add-in's own writes, `setData` on an existing chart.

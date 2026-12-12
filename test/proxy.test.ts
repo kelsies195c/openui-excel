@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { MAX_TOKENS, RateLimit, clientAddress, prepareChat } from "../src/server/proxy";
-import { programText, streamChat } from "../src/taskpane/stream";
+import { MAX_TOKENS, RATE_LIMIT, RateLimit, clientAddress, prepareChat } from "../src/server/proxy";
+import { ModelError, friendlyError, programText, streamChat } from "../src/taskpane/stream";
 import { REPLAY_MS, replayGap } from "../src/taskpane/replay";
 import { readFileSync } from "node:fs";
 
@@ -33,11 +33,15 @@ describe("chat proxy", () => {
     expect(prepared).toEqual({ ok: false, status: 503, error: "The model proxy is not configured." });
   });
 
-  it("allows 30 requests an hour per address", () => {
+  it("allows 120 requests an hour per address and says when to come back", () => {
     let now = 1_000;
-    const limiter = new RateLimit(30, 60 * 60 * 1000, () => now);
-    for (let i = 0; i < 30; i++) expect(limiter.allow("10.0.0.1")).toBe(true);
+    expect(RATE_LIMIT).toBe(120);
+    const limiter = new RateLimit(RATE_LIMIT, 60 * 60 * 1000, () => now);
+    for (let i = 0; i < 120; i++) expect(limiter.allow("10.0.0.1")).toBe(true);
     expect(limiter.allow("10.0.0.1")).toBe(false);
+    now += 10 * 60 * 1000;
+    expect(limiter.retryAfter("10.0.0.1")).toBe(50 * 60);
+    now -= 10 * 60 * 1000;
     expect(limiter.allow("10.0.0.2")).toBe(true);
     now += 60 * 60 * 1000;
     expect(limiter.allow("10.0.0.1")).toBe(true);
@@ -99,5 +103,23 @@ describe("stream chat", () => {
       messages: [{ role: "user", content: "hi" }],
     });
     expect(text).toBe("root");
+  });
+});
+
+describe("model errors", () => {
+  it("tells a person what happened and when to retry, and that the sheet is unchanged", () => {
+    const busy = friendlyError(new ModelError("rate limited", 429, 1800));
+    expect(busy.title).toBe("The model is busy right now.");
+    expect(busy.detail).toContain("Try again in about 30 minutes");
+    expect(busy.detail).toContain("Nothing on the sheet changed");
+    expect(friendlyError(new ModelError("offline", 0)).title).toBe("Could not reach the model.");
+    expect(friendlyError(new ModelError("no key", 503)).title).toBe("The model is not set up on this server.");
+  });
+
+  it("turns a 429 response into a ModelError that carries Retry-After", async () => {
+    const refuse = (async () => new Response("slow down", { status: 429, headers: { "Retry-After": "90" } })) as typeof fetch;
+    const error = await streamChat({ url: "/api/chat", messages: [] }, () => undefined, refuse).catch((caught) => caught);
+    expect(error).toBeInstanceOf(ModelError);
+    expect(error).toMatchObject({ status: 429, retryAfter: 90 });
   });
 });
