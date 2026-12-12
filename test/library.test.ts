@@ -3,11 +3,13 @@ import {
   createParser,
   createStore,
   evaluateRoot,
-  generateSystemPrompt,
   isReactiveAssign,
+  parseExpression,
+  tokenize,
 } from "@openuidev/lang-core";
 import { describe, expect, it } from "vitest";
-import { excelLibrary, excelPromptOptions } from "../src/library/excel";
+import { excelLibrary, runtimeFunctions, systemPrompt } from "../src/library/excel";
+import { transpile } from "../src/render/formula";
 import stamp from "../src/generated/conformance.json";
 import { conformanceLabel } from "../src/taskpane/conformance";
 
@@ -62,13 +64,49 @@ field = Input("name", "Name", $n)
     expect(isReactiveAssign(field.props.value)).toBe(true);
   });
 
-  it("matches the committed system prompt", () => {
-    const fresh = generateSystemPrompt({
-      library: excelLibrary.toSpec(),
-      promptOptions: excelPromptOptions,
+  it("matches the committed system prompts", () => {
+    expect(readFileSync("src/library/system-prompt.txt", "utf8")).toBe(systemPrompt("fresh"));
+    expect(readFileSync("src/library/system-prompt-data.txt", "utf8")).toBe(systemPrompt("data"));
+  });
+
+  it("offers no tools without a selection and only read_range with one", () => {
+    const fresh = systemPrompt("fresh");
+    const data = systemPrompt("data");
+    for (const prompt of [fresh, data]) {
+      for (const missing of ["TextContent", "FormControl", "CopyToClipboard", "Data!A1:E41", '"sales"', '"metrics"', "save_budget", "Prefer Query"]) {
+        expect(prompt, missing).not.toContain(missing);
+      }
+      expect(prompt).toContain("@Pmt(");
+      expect(prompt).toContain("@Pow(");
+      expect(prompt).toContain("@Distinct(");
+    }
+    expect(fresh).not.toContain("Query(");
+    expect(fresh).toContain("literal");
+    expect(data).toContain("read_range");
+  });
+
+  it("evaluates the loan helpers and keeps them as Excel formulas", () => {
+    const parser = createParser(excelLibrary.toJSONSchema(), excelLibrary.root);
+    const result = parser.parse(`
+$amount = 250000
+root = Sheet("Loan", [m, p, d])
+m = Metric("Monthly payment", @Round(@Pmt(6.5 / 100 / 12, 360, $amount), 2))
+p = Metric("Growth", @Pow(2, 10))
+d = Text(@Count(@Distinct(["a", "b", "a", "c"])) + " kinds")
+`);
+    const store = createStore();
+    store.initialize(result.stateDeclarations, {});
+    const root = evaluateRoot(result, {
+      ctx: { functions: runtimeFunctions, getState: (name) => store.get(name) ?? null, resolveRef: () => null },
+      library: excelLibrary,
+      store,
     });
-    const committed = readFileSync("src/library/system-prompt.txt", "utf8");
-    expect(committed.trimEnd()).toBe(fresh.trimEnd());
+    const values = (root?.props.children as { props: Record<string, unknown> }[]).map((child) => child.props.value ?? child.props.text);
+    expect(values).toEqual([1580.17, 1024, "3 kinds"]);
+    expect(transpile(parseExpression(tokenize("@Pmt($r / 12, $n, $p)")), { cells: new Map([["$r", "B2"], ["$n", "C2"], ["$p", "D2"]]) })).toBe(
+      "PMT((B2/12),C2,-(D2))",
+    );
+    expect(transpile(parseExpression(tokenize("@Pow(1 + $r, 12)")), { cells: new Map([["$r", "B2"]]) })).toBe("POWER((1+B2),12)");
   });
 
   it("builds the pane footer from the conformance stamp", () => {

@@ -32,13 +32,13 @@ summary:focus-visible {
 #app {
   display: flex;
   flex-direction: column;
-  min-height: 100vh;
-  padding: 16px;
-  gap: 12px;
+  height: 100vh;
+  padding: 12px 14px 10px;
+  gap: 10px;
 }
 
 header {
-  padding-bottom: 10px;
+  padding-bottom: 6px;
   border-bottom: 3px solid #0e6b67;
 }
 
@@ -69,15 +69,162 @@ header h1::before {
 }
 
 header p {
-  margin: 4px 0 0;
+  margin: 2px 0 0;
   color: #5e6a78;
+  font-size: 12px;
+}
+
+.tabs {
+  display: flex;
+  gap: 2px;
+  border-bottom: 1px solid #d5dce3;
+}
+
+.tab {
+  border: 0;
+  border-bottom: 3px solid transparent;
+  background: none;
+  padding: 4px 12px 6px;
+  cursor: pointer;
+  color: #5e6a78;
+  font-weight: 600;
+}
+
+.tab.active {
+  color: #0e6b67;
+  border-bottom-color: #0e6b67;
+}
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+}
+
+.panel[hidden] {
+  display: none;
+}
+
+#tab-create {
+  overflow: auto;
+}
+
+#tab-program {
+  flex: 1;
+}
+
+.target {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.seg {
+  display: flex;
+  border: 1px solid #0e6b67;
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.seg button {
+  flex: 1;
+  border: 0;
+  background: #ffffff;
+  color: #0e6b67;
+  padding: 5px 6px;
+  cursor: pointer;
   font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.seg button + button {
+  border-left: 1px solid #0e6b67;
+}
+
+.seg button.on {
+  background: #0e6b67;
+  color: #ffffff;
+  font-weight: 600;
+}
+
+#target-note {
+  margin: 0;
+  font-size: 12px;
+  color: #5e6a78;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.chip {
+  border: 1px solid #d5dce3;
+  background: #f3f6f8;
+  color: #1b2430;
+  border-radius: 999px;
+  padding: 2px 10px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.chip:hover:not(:disabled) {
+  border-color: #0e6b67;
+  color: #0e6b67;
+}
+
+#reply {
+  border: 1px solid #c4a35a;
+  border-left-width: 4px;
+  border-radius: 4px;
+  background: #fffaf0;
+  padding: 8px 10px;
+  font-size: 13px;
+}
+
+#reply[hidden] {
+  display: none;
+}
+
+#reply p {
+  margin: 0;
+}
+
+#reply .q {
+  color: #5e6a78;
+  font-size: 12px;
+  margin-bottom: 4px;
+}
+
+#reply .q::before {
+  content: "You asked: ";
+  font-weight: 600;
+}
+
+#reply .a::before {
+  content: "Assistant: ";
+  font-weight: 600;
+  color: #8a6d1f;
+}
+
+#reply.pending .a {
+  color: #5e6a78;
+  font-style: italic;
 }
 
 .demos {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 6px;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 5px;
+}
+
+.demos button {
+  font-size: 12px;
+  padding: 5px 4px;
 }
 
 .demos button,
@@ -161,21 +308,61 @@ summary {
 #status {
   min-height: 1.2em;
   margin: 0;
-  padding: 8px 10px;
+  padding: 7px 10px 7px 12px;
   border-radius: 4px;
+  border-left: 4px solid #8b95a1;
   background: #f3f6f8;
   color: #1b2430;
-  font-size: 13px;
+  font-size: 12.5px;
+  max-height: 7.5em;
+  overflow: auto;
+}
+
+#status strong {
+  display: block;
+}
+
+#status.busy {
+  border-left-color: #0e6b67;
+}
+
+#status.busy::before {
+  content: "";
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: #0e6b67;
+  animation: pulse 1s ease-in-out infinite;
+}
+
+@keyframes pulse {
+  50% {
+    opacity: 0.25;
+  }
+}
+
+#status.ok {
+  border-left-color: #1f7a4d;
+  background: #e5f4ec;
+}
+
+#status.warn {
+  border-left-color: #c4a35a;
+  background: #fff8e8;
+  color: #6b5312;
 }
 
 #status.error {
+  border-left-color: #b42318;
   background: #fdecec;
-  color: #b42318;
+  color: #8f1d14;
 }
 
 footer {
   margin-top: auto;
-  padding-top: 8px;
+  padding-top: 6px;
   border-top: 1px solid #d5dce3;
   color: #5e6a78;
   font-size: 12px;
@@ -187,6 +374,7 @@ footer {
 
 #stream {
   flex: 1;
+  min-height: 120px;
   margin: 0;
   padding: 10px;
   overflow: auto;
@@ -210,4 +398,16 @@ footer {
   border-radius: 4px;
   padding: 6px 10px;
   cursor: pointer;
+}
+
+header,
+.tabs,
+#status,
+#reply,
+footer {
+  flex-shrink: 0;
+}
+
+#tab-create {
+  flex: 1;
 }

@@ -1,8 +1,11 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { applyFrame } from "../src/office/apply";
+import { applyFrame, resetSheet } from "../src/office/apply";
+import { NotOwnedError, blockRow, ownedSheets } from "../src/office/registry";
+import { toA1 } from "../src/render/address";
 import { diffOps } from "../src/render/ops";
 import { createSession } from "../src/runtime/session";
+import type { ExcelHost } from "../src/office/types";
 import { createFakeExcel } from "./fake-excel";
 
 describe("fake excel apply", () => {
@@ -34,8 +37,8 @@ describe("fake excel apply", () => {
     const chunks = JSON.parse(readFileSync("demos/saas.oui", "utf8")) as string[];
     await createSession(fake, { intervalMs: 0 }).replay(chunks);
     const cells = fake.snapshot().cells;
-    const mrr = cells.find((cell) => cell.formula === "=SUBTOTAL(109,OpenUI_table[MRR])");
-    const churn = cells.find((cell) => cell.formula === "=SUBTOTAL(101,OpenUI_table[Churn])");
+    const mrr = cells.find((cell) => cell.formula?.startsWith("=SUBTOTAL(109,B"));
+    const churn = cells.find((cell) => cell.formula?.startsWith("=SUBTOTAL(101,C"));
     expect(mrr?.text).toBe("472100");
     expect(mrr?.numFmt).toBe('"$"#,##0');
     expect(Number(churn?.text)).toBeCloseTo(0.0272, 4);
@@ -43,24 +46,47 @@ describe("fake excel apply", () => {
     expect(cells.find((cell) => cell.text === "72000")?.numFmt).toBe('"$"#,##0');
   });
 
-  it("clears a sheet whose last draw was recorded under another name", async () => {
+  it("keeps each sheet's chart data in its own block", async () => {
     const fake = createFakeExcel();
     const first = createSession(fake, { intervalMs: 0 });
-    await first.replay(JSON.parse(readFileSync("demos/saas.oui", "utf8")) as string[]);
-    expect(fake.snapshot().cells.some((cell) => cell.text === "84200" || cell.text === "84,200")).toBe(true);
-    const other = createSession(fake, { intervalMs: 0, sheetName: "Other" });
-    await other.begin();
-    await other.replay(['root = Sheet("Elsewhere", [label])\n', 'label = Text("Away")\n']);
-    const again = createSession(fake, { intervalMs: 0 });
-    await again.begin();
-    await again.replay(JSON.parse(readFileSync("demos/budget.oui", "utf8")) as string[]);
-    const texts = fake.snapshot().cells.map((cell) => cell.text);
-    expect(texts).toContain("Budget planner");
-    expect(texts).toContain("Spend");
-    expect(texts).toContain("42000");
-    expect(texts).not.toContain("ARR");
-    expect(texts).not.toContain("84200");
-    expect(fake.snapshot("Other").cells.some((cell) => cell.text === "Away")).toBe(true);
+    await first.replay(['root = Sheet("One", [c])\nc = Chart("column", "A", ["x", "y"], [{ name: "N", values: [1, 2] }])\n']);
+    const second = createSession(fake, { intervalMs: 0 });
+    await second.replay(['root = Sheet("Two", [c])\nc = Chart("column", "B", ["p", "q", "r"], [{ name: "N", values: [7, 8, 9] }])\n']);
+    expect(first.target()?.name).toBe("OpenUI 1");
+    expect(second.target()?.name).toBe("OpenUI 2");
+    // Redrawing the second sheet must not clear or overwrite the first sheet's numbers.
+    await second.begin();
+    await second.replay(['root = Sheet("Two", [c])\nc = Chart("column", "B", ["p"], [{ name: "N", values: [5] }])\n']);
+    const data = fake.snapshot("_openui_data").cells;
+    const one = blockRow(first.target()!.slot);
+    const two = blockRow(second.target()!.slot);
+    expect(one).not.toBe(two);
+    expect(data.filter((cell) => cell.row > one && cell.row < one + 5 && cell.col === 1).map((cell) => cell.text)).toEqual(["1", "2"]);
+    expect(data.filter((cell) => cell.row > two && cell.row < two + 5 && cell.col === 1).map((cell) => cell.text)).toEqual(["5"]);
+    expect(fake.snapshot("OpenUI 1").charts[0]?.series[0]?.values).toEqual([1, 2]);
+    expect(fake.snapshot("OpenUI 2").charts[0]?.series[0]?.values).toEqual([5]);
+  });
+
+  it("never draws on a sheet it did not create", async () => {
+    const fake = createFakeExcel();
+    await fake.run(async (context) => {
+      context.workbook.worksheets.getItem("Sheet1").getRangeByIndexes(0, 0, 1, 1).values = [["mine"]];
+      await context.sync();
+    });
+    const sheet1 = await fake.run(async (context) => {
+      const sheet = context.workbook.worksheets.getItem("Sheet1");
+      sheet.load("id");
+      await context.sync();
+      return sheet.id;
+    });
+    await expect(resetSheet(fake, sheet1)).rejects.toThrow(NotOwnedError);
+    const session = createSession(fake, { intervalMs: 0 });
+    await session.replay(JSON.parse(readFileSync("demos/budget.oui", "utf8")) as string[]);
+    expect(fake.value("Sheet1", 0, 0)).toBe("mine");
+    expect(session.target()?.name).toBe("OpenUI 1");
+    const owned = await ownedSheets(fake);
+    expect(owned.map((sheet) => sheet.name)).toEqual(["OpenUI 1"]);
+    expect(owned[0].program).toContain("Budget planner");
   });
 
   it("clears the previous demo, its table and its charts, before the next one", async () => {
@@ -81,14 +107,62 @@ describe("fake excel apply", () => {
     expect(sheet.cells.every((cell) => !cell.validation)).toBe(true);
   });
 
-  it("reports a refused frame, then redraws from a clean region", async () => {
+  it("moves a table with a totals row: delete, sync, add, sync, totals", async () => {
+    const fake = createFakeExcel();
+    const session = createSession(fake, { intervalMs: 0 });
+    const table = 'table = Table([Col("Item", ["Beans", "Milk"]), Col("Cost", [12, 3])])\n';
+    await session.replay([`root = Sheet("T", [note, table])\nnote = Text("Above")\n${table}`]);
+    const before = fake.snapshot().tables[0];
+    // Removing the line above moves the table up a row. Excel refuses this in one batch.
+    const changed = await session.applyPatch('root = Sheet("T", [table])\n');
+    expect(changed).toContain("root");
+    const after = fake.snapshot().tables[0];
+    expect(after.row).toBeLessThan(before.row);
+    // Header and two rows: the totals row under it stays outside the table.
+    expect(after.rows - 1).toBe(3);
+    const total = fake.snapshot().cells.find((cell) => cell.formula?.startsWith("=SUBTOTAL(109"));
+    expect(total?.text).toBe("15");
+    expect(fake.snapshot().cells.map((cell) => cell.text)).not.toContain("Above");
+  });
+
+  it("redraws the sheet from scratch after Excel refuses a frame, and its buttons still work", async () => {
+    const fake = createFakeExcel();
+    let refusals = 0;
+    const recovered: string[] = [];
+    const flaky: ExcelHost = {
+      supports: fake.supports,
+      release: fake.release,
+      run: (batch) =>
+        fake.run(async (context) => {
+          const result = await batch(context);
+          if (refusals > 0) {
+            refusals -= 1;
+            throw new Error("GeneralException");
+          }
+          return result;
+        }),
+    };
+    const session = createSession(flaky, { intervalMs: 0, onRecovered: (message) => recovered.push(message) });
+    await session.replay(['$n = 1\nroot = Sheet("S", [count, bump])\ncount = Metric("Count", $n)\nbump = Button("+1", @Set($n, $n + 1))\n']);
+    refusals = 1;
+    await session.applyPatch('count = Metric("Clicks", $n)\n');
+    expect(recovered).toEqual(["GeneralException"]);
+    expect(fake.snapshot().cells.map((cell) => cell.text)).toContain("Clicks");
+    const plus = fake.snapshot().cells.find((cell) => cell.text === "+1");
+    expect(plus?.numFmt).toBe("@");
+    fake.triggerSelection(toA1(plus!.row, plus!.col));
+    await session.idle();
+    expect(fake.snapshot().cells.map((cell) => cell.text)).toContain("2");
+  });
+
+  it("reports a frame that still fails after the redraw", async () => {
     const fake = createFakeExcel();
     const errors: string[] = [];
     let refuse = false;
-    const flaky = {
+    const flaky: ExcelHost = {
       supports: fake.supports,
-      run: <T>(batch: Parameters<typeof fake.run<T>>[0]) =>
-        refuse ? Promise.reject(new Error("InvalidArgument")) : fake.run(batch),
+      release: fake.release,
+      run: (batch) => (refuse ? Promise.reject(new Error("InvalidArgument")) : fake.run(batch)),
     };
     const session = createSession(flaky, { intervalMs: 1, onError: (message) => errors.push(message) });
     await session.begin();
@@ -99,6 +173,56 @@ describe("fake excel apply", () => {
     refuse = false;
     await session.idle();
     expect(fake.snapshot().cells.map((cell) => cell.text)).toContain("x");
+  });
+
+  it("removes its event handlers when a session is replaced or the sheet goes away", async () => {
+    const fake = createFakeExcel();
+    await fake.run(async (context) => {
+      context.workbook.worksheets.add("Data").getRangeByIndexes(0, 0, 3, 2).values = [["k", "v"], ["a", 1], ["b", 2]];
+      await context.sync();
+    });
+    const program = ['root = Sheet("S", [m])\ndata = Query("read_range", { address: "Data!A1:B3" }, { rows: [] })\nm = Metric("Total", @Sum(data.rows.v))\n'];
+    const first = createSession(fake, { intervalMs: 0, sourceDebounceMs: 0 });
+    await first.replay(program);
+    await first.idle();
+    const sheet = first.target()!;
+    expect(fake.handlerCount(sheet.name)).toBe(2);
+    expect(fake.handlerCount("Data")).toBe(1);
+    expect(first.handlerCount()).toBe(3);
+
+    // The pane replaces a sheet's session: the old one lets go of every handler.
+    await first.dispose();
+    const second = createSession(fake, { intervalMs: 0, sheetId: sheet.id, sourceDebounceMs: 0 });
+    await second.replay(program);
+    await second.idle();
+    expect(fake.handlerCount(sheet.name)).toBe(2);
+    expect(fake.handlerCount("Data")).toBe(1);
+
+    // Only the live session reacts to an edit of the source.
+    fake.triggerChanged("Data!B2", 10);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    await second.idle();
+    expect(fake.snapshot(sheet.name).cells.map((cell) => cell.text)).toContain("12");
+    await second.dispose();
+    expect(fake.handlerCount(sheet.name)).toBe(0);
+    expect(fake.handlerCount("Data")).toBe(0);
+  });
+
+  it("starts a new prompt on a new sheet and leaves the last one as it was", async () => {
+    const fake = createFakeExcel();
+    const budget = createSession(fake, { intervalMs: 0 });
+    await budget.replay(JSON.parse(readFileSync("demos/budget.oui", "utf8")) as string[]);
+    const fresh = createSession(fake, { intervalMs: 0 });
+    await fresh.begin();
+    await fresh.replay(['root = Sheet("Chess", [t])\nt = Text("White to move")\n']);
+    expect(budget.target()?.id).not.toBe(fresh.target()?.id);
+    expect(fake.snapshot("OpenUI 1").cells.map((cell) => cell.text)).toContain("Budget planner");
+    expect(fake.snapshot("OpenUI 2").cells.map((cell) => cell.text)).toContain("White to move");
+    // Edit mode: a follow-up patches the sheet it targets in place.
+    const changed = await budget.applyPatch('payroll = Metric("Payroll", $headcount * 7000)\n');
+    expect(changed).toEqual(["payroll"]);
+    expect(fake.snapshot("OpenUI 1").cells.map((cell) => cell.text)).toContain("56000");
+    expect(fake.snapshot("OpenUI 2").cells.map((cell) => cell.text)).not.toContain("56000");
   });
 
   it("drops a cleared cell and leaves an older sheet alone", async () => {

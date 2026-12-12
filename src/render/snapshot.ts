@@ -29,12 +29,16 @@ export interface ChartSnapshot {
   labels: string[];
   series: { name: string; values: number[] }[];
   colors?: string[];
+  /** Value axis minimum, when the renderer set one. */
+  minimum?: number;
 }
 
 export interface SheetSnapshot {
   name: string;
   showGridlines: boolean;
   colWidth: number;
+  /** Width of each column in points, where it differs from colWidth. */
+  colWidths?: number[];
   rows: number;
   cols: number;
   cells: CellSnapshot[];

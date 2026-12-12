@@ -10,14 +10,93 @@ export interface HealError {
   severity?: string;
 }
 
-/** What a follow-up turn sends: the request, plus the program already on the sheet. */
-export function followUpPrompt(request: string, program: string): string {
+/** What a follow-up turn sends: the request, the data the program reads, and the program itself. */
+export function followUpPrompt(request: string, program: string, data: string[] = []): string {
   return [
     request.trim(),
+    ...data,
     "The sheet already shows this OpenUI program. Return only the statements that change or that are new.",
     "Keep each statement's name. Do not repeat unchanged statements. Do not use markdown.",
     program.trim(),
   ].join("\n\n");
+}
+
+/** What a sheet button's @ToAssistant sends: the message, the program, and how to answer. */
+export function assistantPrompt(message: string, program: string, state: Record<string, unknown>, data: string[] = []): string {
+  return [
+    `A person clicked a button on the sheet. The button says: ${message.trim()}`,
+    `Current values: ${JSON.stringify(state)}`,
+    ...data,
+    "Answer the person in plain text first: at most three short sentences, no markdown.",
+    "Only if the answer needs the sheet to change, add the changed statements after the text, inside one block that starts with ```openui and ends with ```.",
+    "The sheet shows this OpenUI program:",
+    program.trim(),
+  ].join("\n\n");
+}
+
+/** Split an assistant answer into the text for the pane and an optional OpenUI patch. */
+export function splitReply(raw: string): { text: string; patch: string } {
+  const cleaned = raw.replace(/<think>[\s\S]*?<\/think>\s*/g, "");
+  const fence = /```[a-zA-Z-]*[ \t]*\r?\n([\s\S]*?)(```|$)/.exec(cleaned);
+  if (!fence) return { text: cleaned.trim(), patch: "" };
+  const text = `${cleaned.slice(0, fence.index)} ${cleaned.slice(fence.index + fence[0].length)}`.replace(/\s+/g, " ").trim();
+  return { text, patch: fence[1].trim() };
+}
+
+/** A failed model call, with the HTTP status and how long to wait when the server said. */
+export class ModelError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly retryAfter: number | null = null,
+  ) {
+    super(message);
+    this.name = "ModelError";
+  }
+}
+
+export interface Friendly {
+  title: string;
+  detail: string;
+}
+
+function minutes(seconds: number): string {
+  if (seconds < 90) return "in about a minute";
+  return `in about ${Math.ceil(seconds / 60)} minutes`;
+}
+
+/** What to tell a person about a failed model call, including when to try again. */
+export function friendlyError(error: unknown): Friendly {
+  if (error instanceof ModelError) {
+    if (error.status === 429) {
+      const when = error.retryAfter ? minutes(error.retryAfter) : "in a minute";
+      return {
+        title: "The model is busy right now.",
+        detail: `Too many requests reached the shared model. Nothing on the sheet changed. Try again ${when}, or play a demo, which needs no model.`,
+      };
+    }
+    if (error.status === 503) {
+      return {
+        title: "The model is not set up on this server.",
+        detail: "The demos still work. To use your own model, open Custom endpoint below.",
+      };
+    }
+    if (error.status === 401 || error.status === 403) {
+      return { title: "The model refused the key.", detail: "Check the key under Custom endpoint, then try again." };
+    }
+    if (error.status === 0) {
+      return {
+        title: "Could not reach the model.",
+        detail: "Check the connection and try again in a few seconds. Nothing on the sheet changed.",
+      };
+    }
+    return {
+      title: `The model request failed (${error.status}).`,
+      detail: "Nothing on the sheet changed. Try again in a minute.",
+    };
+  }
+  const message = error instanceof Error ? error.message : String(error);
+  return { title: "Something went wrong.", detail: message };
 }
 
 /** Office on the web blocks window.open. The add-in API is openBrowserWindow. */
@@ -76,7 +155,14 @@ export async function readSse(
   let pending = "";
   let program = "";
   for (;;) {
-    const { value, done } = await reader.read();
+    let chunk: ReadableStreamReadResult<Uint8Array>;
+    try {
+      chunk = await reader.read();
+    } catch {
+      // A dropped connection mid-stream is a network failure, not a broken program.
+      throw new ModelError("The model stream was cut off.", 0);
+    }
+    const { value, done } = chunk;
     pending += decoder.decode(value, { stream: !done });
     const taken = takeEvents(pending);
     pending = taken.rest;
@@ -123,13 +209,23 @@ export async function streamChat(
   const payload = input.apiKey
     ? { model: input.model, stream: true, messages: input.messages }
     : { stream: true, messages: input.messages };
-  const response = await fetchImpl(input.url, {
-    method: "POST",
-    headers,
-    body: JSON.stringify(payload),
-  });
+  let response: Response;
+  try {
+    response = await fetchImpl(input.url, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(payload),
+    });
+  } catch {
+    throw new ModelError("Could not reach the model.", 0);
+  }
   if (!response.ok || !response.body) {
-    throw new Error(`The model request failed (${response.status}).`);
+    const wait = Number(response.headers?.get?.("Retry-After"));
+    throw new ModelError(
+      `The model request failed (${response.status}).`,
+      response.status,
+      Number.isFinite(wait) && wait > 0 ? wait : null,
+    );
   }
   return readSse(response.body, onDelta);
 }

@@ -1,15 +1,9 @@
-import { action, createLibrary, defineAction, defineComponent, defineFunction, steps } from "@openuidev/lang-core";
-import type { PromptOptions } from "@openuidev/lang-core";
+import { action, createLibrary, defineComponent, defineFunction, generateSystemPrompt, steps } from "@openuidev/lang-core";
+import type { EvaluationContext, PromptOptions } from "@openuidev/lang-core";
 import { reactive } from "@openuidev/lang-core/runtime";
 import { z } from "zod/v4";
 
 const anyList = z.array(z.any());
-
-const CopyToClipboard = defineAction({
-  name: "CopyToClipboard",
-  description: "Copies text to the clipboard",
-  params: z.object({ text: z.string() }),
-});
 
 const Upper = defineFunction({
   name: "Upper",
@@ -17,6 +11,49 @@ const Upper = defineFunction({
   params: z.object({ text: z.string() }),
   returns: z.string(),
   fn: ({ text }) => String(text ?? "").toUpperCase(),
+});
+
+const Pow = defineFunction({
+  name: "Pow",
+  description: "base raised to the power exponent, e.g. @Pow(1 + $rate, 12). Stays an Excel POWER formula",
+  params: z.object({ base: z.number(), exponent: z.number() }),
+  returns: z.number(),
+  fn: ({ base, exponent }) => Math.pow(base, exponent),
+});
+
+/** The level payment that pays off `principal` over `periods` at `rate` per period. */
+export function payment(rate: number, periods: number, principal: number): number {
+  if (!Number.isFinite(rate) || !Number.isFinite(periods) || periods <= 0) return 0;
+  if (rate === 0) return principal / periods;
+  return (principal * rate) / (1 - Math.pow(1 + rate, -periods));
+}
+
+const Pmt = defineFunction({
+  name: "Pmt",
+  description:
+    "Loan payment per period, as a positive number: rate is per period (annual % / 100 / 12 for monthly), periods is the number of payments. Stays an Excel PMT formula",
+  params: z.object({ rate: z.number(), periods: z.number(), principal: z.number() }),
+  returns: z.number(),
+  fn: ({ rate, periods, principal }) => payment(rate, periods, principal),
+});
+
+const Distinct = defineFunction({
+  name: "Distinct",
+  description:
+    "The distinct values of a list, in first-seen order. @Distinct(data.rows.region) lists every region once, for group totals and dropdowns",
+  params: z.object({ values: z.array(z.any()) }),
+  returns: z.array(z.any()),
+  fn: ({ values }) => {
+    const seen = new Set<string>();
+    const out: unknown[] = [];
+    for (const value of values ?? []) {
+      const key = JSON.stringify(value);
+      if (value == null || value === "" || seen.has(key)) continue;
+      seen.add(key);
+      out.push(value);
+    }
+    return out;
+  },
 });
 
 const Stack = defineComponent({
@@ -77,7 +114,7 @@ const Button = defineComponent({
     label: z.string(),
     action: action().optional(),
     variant: z.enum(["primary", "secondary"]).optional(),
-    share: z.union([CopyToClipboard.ref, steps.OpenUrl.ref]).optional(),
+    share: steps.OpenUrl.ref.optional(),
   }),
   component: null,
 });
@@ -186,14 +223,22 @@ export const excelLibrary = createLibrary({
     Chart,
     Sheet,
   ],
-  functions: [Upper],
-  actions: [CopyToClipboard],
+  functions: [Upper, Pow, Pmt, Distinct],
   componentGroups: [
     { name: "Page", components: ["Sheet", "Stack", "Card", "Form"] },
     { name: "Content", components: ["Text", "Tag", "Metric", "Table", "Col", "Chart"] },
     { name: "Controls", components: ["Button", "Input", "Select", "SelectItem"] },
   ],
 });
+
+/** The library functions as lang-core's evaluator wants them: the JSON schema entry plus `fn`. */
+export const runtimeFunctions: NonNullable<EvaluationContext["functions"]> = (() => {
+  const schema = excelLibrary.toJSONSchema() as { functions?: Record<string, object> };
+  const defined = excelLibrary.functions ?? {};
+  return Object.fromEntries(
+    Object.entries(schema.functions ?? {}).map(([name, entry]) => [name, { ...entry, fn: defined[name].fn }]),
+  ) as NonNullable<EvaluationContext["functions"]>;
+})();
 
 const tool = (
   name: string,
@@ -207,113 +252,176 @@ const tool = (
   outputSchema: { type: "object", properties: output },
 });
 
-export const excelPromptOptions: PromptOptions = {
-  preamble:
-    "You write OpenUI Lang for a Microsoft Excel add-in. The page is drawn on the worksheet as cells, merged ranges, number formats, Excel Tables, charts, data validation, and formulas. Do not write HTML.",
-  additionalRules: [
-    "Output OpenUI Lang only. No markdown fences, no XML, and no commentary. The first character is the start of the program.",
-    "The first statement is root = Sheet(title, children). Then one statement per line, so the sheet can fill in while you stream.",
-    'A row of metrics, inputs, or charts is Stack([a, b, c], "row"). The default Stack direction is a column.',
-    "Bind every Input and Select to a $variable: Input(name, placeholder, $var) and Select(name, [SelectItem(value, label), ...], $var).",
-    "Chart type is bar, column, line, area, pie, or donut. series entries are { name, values }.",
-    "A Table is Table([Col(label, values), ...]). Numeric columns get a totals row.",
-    'There is no @Range and there are no list comprehensions. A series over periods is @Each([0, 1, 2, 3, 4, 5], "i", expression using i), with the numbers written out. Labels are a list of strings written out. Every name you use must be defined by its own statement, and every statement must be reachable from root.',
-    'There is no group-by. To total by category, write the category names from the sample as a list and use @Each(["A", "B"], "c", @Sum(@Filter(data.rows, "field", "==", c).amount)). A Chart has exactly one series per measure: [{ name, values }], where values is a list of numbers, and labels is a list of the same length.',
-    "Use operators and @Sum @Avg @Min @Max @Round @Abs @Floor @Ceil for numbers that should remain Excel formulas.",
-    "Prefer Query(...) over copied numbers when a tool can supply the data.",
-    "When the user selected a range, call Query(\"read_range\", { address: \"Sheet!A1:B2\" }, { rows: [] }) and derive every number with @Sum, @Count, @Avg, @Filter, or @Each on data.rows. Never paste the sample into the program.",
-    "When the user message includes an existing program and asks for changed statements only, return just those statements. Do not repeat unchanged statements, and do not start over with root unless root itself changes.",
-  ],
-  examples: [
-    [
-      "$headcount = 8",
-      "$spend = 42000",
-      "$cash = 504000",
-      'root = Sheet("Budget planner", [inputs, summary, chart])',
-      'inputs = Stack([hc, sp, cashIn], "row")',
-      'hc = Input("headcount", "Headcount", $headcount)',
-      'sp = Input("spend", "Monthly spend", $spend)',
-      'cashIn = Input("cash", "Cash on hand", $cash)',
-      'summary = Stack([runway, payroll], "row")',
-      'runway = Metric("Runway (months)", $cash / $spend)',
-      'payroll = Metric("Payroll", $headcount * 6500)',
-      'labels = ["Now", "M1", "M2"]',
-      'chart = Chart("line", "Cash", labels, [{ name: "Cash", values: [$cash, $cash - $spend, $cash - $spend * 2] }])',
-    ].join("\n"),
-    [
-      '$region = "All"',
-      'root = Sheet("Sales", [filter, total, table, chart])',
-      'filter = Select("region", [SelectItem("All", "All regions"), SelectItem("West", "West")], $region)',
-      'data = Query("sales", { region: $region }, { rows: [] })',
-      'shown = $region == "All" ? data.rows : @Filter(data.rows, "region", "==", $region)',
-      'total = Metric("Sales", @Sum(shown.amount))',
-      'table = Table([Col("Rep", shown.rep), Col("Amount", shown.amount)])',
-      'chart = Chart("column", "Amount by rep", shown.rep, [{ name: "Amount", values: shown.amount }])',
-    ].join("\n"),
-    [
-      "$cash = 120000",
-      "$burn = 8000",
-      'root = Sheet("Cash runway", [chart])',
-      'values = @Each([0, 1, 2, 3, 4, 5], "i", $cash - $burn * i)',
-      'chart = Chart("area", "Cash by month", ["M0", "M1", "M2", "M3", "M4", "M5"], [{ name: "Cash", values: values }])',
-    ].join("\n"),
-    [
-      'root = Sheet("Orders", [total, table])',
-      'data = Query("read_range", { address: "Data!A1:E41" }, { rows: [] })',
-      'shown = @Filter(data.rows, "region", "==", "West")',
-      'total = Metric("Revenue", @Sum(shown.revenue))',
-      'table = Table([Col("Product", shown.product), Col("Revenue", shown.revenue)])',
-    ].join("\n"),
-    [
-      'root = Sheet("By product", [chart])',
-      'data = Query("read_range", { address: "Data!A1:E41" }, { rows: [] })',
-      'sums = @Each(["Chair", "Desk", "Lamp"], "p", @Sum(@Filter(data.rows, "product", "==", p).revenue))',
-      'chart = Chart("column", "Revenue by product", ["Chair", "Desk", "Lamp"], [{ name: "Revenue", values: sums }])',
-    ].join("\n"),
-  ],
-  toolExamples: [
-    [
-      '$region = "All"',
-      'root = Sheet("Sales", [filter, table])',
-      'filter = Select("region", [SelectItem("All", "All"), SelectItem("West", "West")], $region)',
-      'data = Query("sales", { region: $region }, { rows: [] })',
-      'table = Table([Col("Rep", data.rows.rep), Col("Amount", data.rows.amount)])',
-    ].join("\n"),
-  ],
-  tools: [
-    tool(
-      "sales",
-      "Demo sales rows. Pass region All or a region name.",
-      { region: { type: "string" } },
-      { rows: { type: "array" } },
-    ),
-    tool(
-      "metrics",
-      "Demo SaaS metrics for a period such as 30d or 90d. Returns mrr and months, and each month is { month, mrr }. There is no churn field; use a literal such as 0.024 for a churn metric.",
-      { period: { type: "string" } },
-      { mrr: { type: "number" }, months: { type: "array" } },
-    ),
-    tool(
-      "read_range",
-      "Read a header row and the rows under it. Pass an address such as Data!A1:E41. rows are objects keyed by the header text. Use @Sum, @Filter, and @Each on rows. Do not copy the values into the program.",
-      { address: { type: "string" } },
-      {
-        address: { type: "string" },
-        headers: { type: "array" },
-        types: { type: "array" },
-        rows: { type: "array" },
-        values: { type: "array" },
-      },
-    ),
-    tool(
-      "save_budget",
-      "Store the budget inputs from the planner demo.",
-      { headcount: { type: "number" }, spend: { type: "number" }, cash: { type: "number" } },
-      { ok: { type: "boolean" } },
-    ),
-  ],
+const preamble =
+  "You write OpenUI Lang for a Microsoft Excel add-in. The page is drawn on the worksheet as cells, merged ranges, number formats, Excel Tables, charts, data validation, and formulas. Do not write HTML.";
+
+const sharedRules = [
+  "Output OpenUI Lang only. No markdown fences, no XML, and no commentary. The first character is the start of the program.",
+  "The first statement is root = Sheet(title, children). Then one statement per line, so the sheet can fill in while you stream.",
+  'A row of metrics, inputs, buttons, or charts is Stack([a, b, c], "row"). The default Stack direction is a column. Two charts side by side are Stack([chartA, chartB], "row").',
+  "Bind every Input and Select to a $variable: Input(name, placeholder, $var) and Select(name, [SelectItem(value, label), ...], $var). Give a number input a number default: $amount = 250000.",
+  "Name inputs, metrics and columns in plain words: Input(\"Loan amount\", ...), Metric(\"Monthly payment\", ...), Col(\"Unit cost\", ...).",
+  "Chart type is bar, column, line, area, pie, or donut. series is [{ name, values }] where values is a list of numbers and labels is a list of the same length.",
+  "A Table is Table([Col(label, values), ...]). Every Col in one table has the same number of values. Number columns get a totals row when adding them up makes sense.",
+  'There is no @Range, no list comprehension, no ^ operator, and no Math. Powers are @Pow(base, exponent). A loan payment is @Pmt(rate per period, number of periods, principal). A series over periods is @Each([0, 1, 2, 3, 4, 5], "i", expression using i), with the numbers written out.',
+  'A derived column reads lists by index: onHand = [15, 20, 8] and reorder = [10, 15, 10] give Col("Reorder?", @Each([0, 1, 2], "i", onHand[i] < reorder[i] ? "Yes" : "No")).',
+  "Every name you use must be defined by its own statement, and every statement must be reachable from root.",
+  "Use operators and @Sum @Avg @Min @Max @Round @Abs @Floor @Ceil @Pow @Pmt for numbers that should remain Excel formulas.",
+  'A Button runs @Set, @Reset, @OpenUrl or @ToAssistant. @ToAssistant("question") asks you about the sheet; the answer appears in the task pane.',
+  "When the user message includes an existing program and asks for changed statements only, return just those statements. Do not repeat unchanged statements, and do not start over with root unless root itself changes.",
+];
+
+const freshRules = [
+  ...sharedRules,
+  "There is no data source here: no tools, no Query, no Mutation, no ranges. Write every value the sheet needs as a literal in the program: lists for tables and charts, $variables with defaults for inputs, numbers derived from them with operators.",
+  "Use realistic, specific sample data (real-looking names, prices, dates), never placeholders such as A, B, Item 1 or 0.",
+];
+
+const dataRules = [
+  ...sharedRules,
+  'The user selected a range. Read it with data = Query("read_range", { address: "<the address you were given>" }, { rows: [] }) and derive every number with @Sum, @Count, @Avg, @Min, @Max, @Filter, or @Each on data.rows. Never paste the sample into the program.',
+  'Field names are the column headers exactly as listed, case-sensitive: data.rows.revenue, @Filter(data.rows, "region", "==", "West").',
+  'For a total per category, list the categories with @Distinct: labels = @Distinct(data.rows.product), then values = @Each(labels, "p", @Sum(@Filter(data.rows, "product", "==", p).revenue)). Never write the category names out by hand; @Distinct finds every one.',
+  "A dropdown filter over a column: $region = \"All\", a Select with SelectItem(\"All\", \"All\") plus one SelectItem per value you were given, and shown = $region == \"All\" ? data.rows : @Filter(data.rows, \"region\", \"==\", $region).",
+];
+
+const freshExamples = [
+  [
+    'root = Sheet("Loan calculator", [inputs, kpis, chart])',
+    "$amount = 250000",
+    "$rate = 6.5",
+    "$years = 30",
+    'inputs = Stack([amountIn, rateIn, yearsIn], "row")',
+    'amountIn = Input("Loan amount", "250000", $amount)',
+    'rateIn = Input("Annual rate %", "6.5", $rate)',
+    'yearsIn = Input("Years", "30", $years)',
+    'kpis = Stack([monthly, interest, total], "row")',
+    'monthly = Metric("Monthly payment", @Pmt($rate / 100 / 12, $years * 12, $amount))',
+    'total = Metric("Total paid", @Pmt($rate / 100 / 12, $years * 12, $amount) * $years * 12)',
+    'interest = Metric("Total interest", @Pmt($rate / 100 / 12, $years * 12, $amount) * $years * 12 - $amount)',
+    'balance = @Each([0, 5, 10, 15, 20, 25, 30], "y", $amount * (@Pow(1 + $rate / 1200, $years * 12) - @Pow(1 + $rate / 1200, y * 12)) / (@Pow(1 + $rate / 1200, $years * 12) - 1))',
+    'chart = Chart("area", "Balance by year", ["0", "5", "10", "15", "20", "25", "30"], [{ name: "Balance", values: balance }])',
+  ].join("\n"),
+  [
+    'root = Sheet("Coffee shop inventory", [kpis, table, chart])',
+    'items = ["Espresso beans", "Whole milk", "Oat milk", "Paper cups"]',
+    "onHand = [18, 24, 6, 450]",
+    "reorder = [10, 20, 10, 200]",
+    "unitCost = [14.5, 1.1, 2.4, 0.09]",
+    'kpis = Stack([value, low], "row")',
+    'value = Metric("Stock value", @Sum(@Each([0, 1, 2, 3], "i", onHand[i] * unitCost[i])))',
+    'low = Metric("Items to reorder", @Sum(@Each([0, 1, 2, 3], "i", onHand[i] < reorder[i] ? 1 : 0)))',
+    'table = Table([Col("Item", items), Col("On hand", onHand), Col("Reorder level", reorder), Col("Unit cost $", unitCost), Col("Reorder?", @Each([0, 1, 2, 3], "i", onHand[i] < reorder[i] ? "Yes" : "No"))])',
+    'chart = Chart("bar", "On hand vs reorder level", items, [{ name: "On hand", values: onHand }, { name: "Reorder level", values: reorder }])',
+  ].join("\n"),
+  [
+    'root = Sheet("Reading tracker", [book, progress, actions])',
+    "$pages = 120",
+    "$total = 384",
+    'book = Text("Project Hail Mary, Andy Weir", "heading")',
+    'progress = Stack([read, left, done], "row")',
+    'read = Metric("Pages read", $pages)',
+    'left = Metric("Pages left", $total - $pages)',
+    'done = Metric("Progress %", $pages / $total)',
+    'actions = Stack([plus10, plus50, reset, ask], "row")',
+    'plus10 = Button("+10 pages", @Set($pages, $pages + 10))',
+    'plus50 = Button("+50 pages", @Set($pages, $pages + 50), "secondary")',
+    'reset = Button("Start over", @Reset($pages), "secondary")',
+    'ask = Button("When will I finish?", @ToAssistant("At 30 pages a day, when will I finish this book?"), "secondary")',
+  ].join("\n"),
+];
+
+const dataExamples = [
+  [
+    'root = Sheet("Revenue by region", [filter, kpis, charts, table])',
+    'data = Query("read_range", { address: "Sales!A1:D120" }, { rows: [] })',
+    '$region = "All"',
+    'filter = Select("Region", [SelectItem("All", "All"), SelectItem("North", "North"), SelectItem("South", "South")], $region)',
+    'shown = $region == "All" ? data.rows : @Filter(data.rows, "region", "==", $region)',
+    'kpis = Stack([total, orders, average], "row")',
+    'total = Metric("Revenue", @Sum(shown.revenue))',
+    'orders = Metric("Orders", @Count(shown))',
+    'average = Metric("Average order", @Avg(shown.revenue))',
+    "products = @Distinct(data.rows.product)",
+    'byProduct = @Each(products, "p", @Sum(@Filter(shown, "product", "==", p).revenue))',
+    'charts = Stack([bars, share], "row")',
+    'bars = Chart("bar", "Revenue by product", products, [{ name: "Revenue", values: byProduct }])',
+    'share = Chart("donut", "Share by product", products, [{ name: "Revenue", values: byProduct }])',
+    'table = Table([Col("Product", products), Col("Revenue", byProduct)])',
+  ].join("\n"),
+];
+
+const readRange = tool(
+  "read_range",
+  "Read the selected range: a header row and the rows under it. rows are objects keyed by the header text exactly. Use @Sum, @Filter, @Distinct and @Each on rows. Do not copy the values into the program.",
+  { address: { type: "string" } },
+  { address: { type: "string" }, headers: { type: "array" }, rows: { type: "array" } },
+);
+
+/** No selection: self-contained programs with literal data. No tools are offered. */
+export const freshPromptOptions: PromptOptions = {
+  preamble,
+  additionalRules: freshRules,
+  examples: freshExamples,
+  editMode: true,
+  bindings: true,
+  builtinFunctions: true,
+  toolCalls: false,
+};
+
+/** A selected range: the one tool that exists is read_range. */
+export const dataPromptOptions: PromptOptions = {
+  preamble,
+  additionalRules: dataRules,
+  examples: freshExamples.slice(0, 1),
+  toolExamples: dataExamples,
+  tools: [readRange],
   editMode: true,
   bindings: true,
   builtinFunctions: true,
   toolCalls: true,
 };
+
+/** Cut a `## Heading` section, up to the next `## ` heading, out of a generated prompt. */
+function cutSection(prompt: string, heading: string, replacement = ""): string {
+  const start = prompt.indexOf(`## ${heading}`);
+  if (start < 0) return prompt;
+  const next = prompt.indexOf("\n## ", start + 3);
+  const end = next < 0 ? prompt.length : next + 1;
+  return `${prompt.slice(0, start)}${replacement}${prompt.slice(end)}`;
+}
+
+const inputsSection = `## Inputs and filters
+
+- Declare a $variable with a default, then bind it as the last argument: \`$region = "All"\` and \`Select("Region", [SelectItem("All", "All"), SelectItem("West", "West")], $region)\`.
+- \`Input(name, placeholder, $var)\` shows an editable cell. A person types into it and every expression that reads $var is drawn again.
+- Expressions that read $variables become Excel formulas, so the saved workbook keeps calculating.
+- $variables hold simple values (strings or numbers), not lists or objects.
+- A filter is an expression over the rows: \`shown = $region == "All" ? data.rows : @Filter(data.rows, "region", "==", $region)\`.
+
+`;
+
+const dataSection = `## Data
+
+- The only data is the range the user selected, read with Query("read_range", { address }, { rows: [] }).
+- Use the column names and categories you were given. Derive every number with builtins on data.rows, so the sheet follows the data when it changes.
+- Hardcoded lists are only for labels and options that are not in the data.
+
+`;
+
+/** The system prompt for a model turn. `data` is for a selected range, the rest have no tools. */
+export function systemPrompt(kind: "fresh" | "data"): string {
+  const options = kind === "data" ? dataPromptOptions : freshPromptOptions;
+  let prompt = generateSystemPrompt({ library: excelLibrary.toSpec(), promptOptions: options });
+  // lang-core's generic sections name components this library does not have (FormControl,
+  // TextContent) and a tool workflow the add-in does not run. Say what is true here instead.
+  prompt = cutSection(prompt, "Interactive Filters", inputsSection);
+  prompt = cutSection(prompt, "Forms");
+  prompt = cutSection(prompt, "Mutation");
+  prompt = cutSection(prompt, "Data Workflow", kind === "data" ? dataSection : "");
+  if (kind === "fresh" && !prompt.includes("## Inputs and filters")) {
+    prompt = prompt.replace("## Hoisting & Streaming", `${inputsSection}## Hoisting & Streaming`);
+  }
+  prompt = prompt.replaceAll("TextContent(", "Text(").replaceAll("FormControl(", "Stack(");
+  return prompt.endsWith("\n") ? prompt : `${prompt}\n`;
+}

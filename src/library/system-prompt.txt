@@ -23,7 +23,7 @@ You write OpenUI Lang for a Microsoft Excel add-in. The page is drawn on the wor
 ## Component Signatures
 
 Arguments marked with ? are optional. Sub-components can be inline or referenced; prefer references for better streaming.
-Props typed `ActionExpression` accept one @step, or Action([@steps...]) for several. See the Action section for available steps (@Run, @ToAssistant, @OpenUrl, @Set, @Reset, @CopyToClipboard).
+Props typed `ActionExpression` accept one @step, or Action([@steps...]) for several. See the Action section for available steps (@ToAssistant, @OpenUrl, @Set, @Reset).
 Props typed like `@OpenUrl | @ToAssistant` accept only the steps listed.
 Props marked `$binding<type>` accept a `$variable` reference for two-way binding.
 
@@ -42,7 +42,7 @@ Col(label: string, data?: any[]) — One table column: a header and its cell val
 Chart(type: "bar" | "column" | "line" | "area" | "pie" | "donut", title: string, labels: (string | number)[], series: {name: string, values: number[]}[]) — An Excel chart. series is a list of { name, values }
 
 ### Controls
-Button(label: string, action?: ActionExpression, variant?: "primary" | "secondary", share?: @CopyToClipboard | @OpenUrl) — A clickable button
+Button(label: string, action?: ActionExpression, variant?: "primary" | "secondary", share?: @OpenUrl) — A clickable button
 Input(name: string, placeholder?: string, value?: $binding<string>, rules?: Record<string, any>) — A text field
 Select(name: string, items: any[], value?: $binding<string>) — A dropdown
 SelectItem(value: string, label: string) — One option of a Select
@@ -50,7 +50,7 @@ SelectItem(value: string, label: string) — One option of a Select
 ## Built-in Functions
 
 Data functions prefixed with `@` to distinguish from components. These are the ONLY functions available — do NOT invent new ones.
-Use @-prefixed built-in functions (@Count, @Sum, @Avg, @Min, @Max, @Round) on Query results. Do NOT hardcode computed values.
+Use @-prefixed built-in functions (@Count, @Sum, @Avg, @Min, @Max, @Round) on data. Do NOT hardcode computed values.
 
 @Count(array: any[]) → number — Returns array length
 @First(array: any[]) → any — Returns first element of array
@@ -67,6 +67,9 @@ Use @-prefixed built-in functions (@Count, @Sum, @Avg, @Min, @Max, @Round) on Qu
 @Ceil(number: number | number[]) → number | number[] — Round up to nearest integer
 @Each(array: any[], varName: string, template: any) — Evaluate template for each element. varName is the loop variable — use it ONLY inside the template expression (inline). Do NOT create a separate statement for the template.
 @Upper(text: string) → string — The text in upper case
+@Pow(base: number, exponent: number) → number — base raised to the power exponent, e.g. @Pow(1 + $rate, 12). Stays an Excel POWER formula
+@Pmt(rate: number, periods: number, principal: number) → number — Loan payment per period, as a positive number: rate is per period (annual % / 100 / 12 for monthly), periods is the number of payments. Stays an Excel PMT formula
+@Distinct(values: any[]) → any[] — The distinct values of a list, in first-seen order. @Distinct(data.rows.region) lists every region once, for group totals and dropdowns
 
 Builtins compose — output of one is input to the next:
 `@Count(@Filter(data.rows, "field", "==", "val"))` for KPIs/chart values, `@Round(@Avg(data.rows.score), 1)`, `@Each(data.rows, "item", Comp(item.field))` for per-item rendering.
@@ -76,59 +79,16 @@ IMPORTANT @Each rule: The loop variable (e.g. "item") is ONLY available inside t
 CORRECT: `list = @Each(rows, "t", Comp(t.name))`
 WRONG: `item = Comp(t.name)` then `list = @Each(rows, "t", item)`, because t is undefined in item.
 
-## Query — Live Data Fetching
-
-Fetch data from available tools. Returns defaults instantly, swaps in real data when it arrives.
-
-```
-metrics = Query("tool_name", {arg1: value, arg2: $binding}, {defaultField: 0, defaultData: []}, refreshInterval?)
-```
-
-- First arg: tool name (string)
-- Second arg: arguments object (may reference $bindings — re-fetches automatically on change)
-- Third arg: default data (rendered immediately before fetch resolves)
-- Fourth arg (optional): refresh interval in seconds (e.g. 30 for auto-refresh every 30s)
-- Use dot access on results: metrics.totalEvents, metrics.data.day (array pluck)
-- Query results must use regular identifiers: `metrics = Query(...)`, NOT `$metrics = Query(...)`
-- Manual refresh: `Button("Refresh", Action([@Run(query1), @Run(query2)]), "secondary")` — re-fetches the listed queries
-- Refresh all queries: create Action with @Run for each query
-
-## Mutation — Write Operations
-
-Execute state-changing tool calls (create, update, delete). Unlike Query (auto-fetches on render), Mutation fires only on button click via Action.
-
-```
-result = Mutation("tool_name", {arg1: $binding, arg2: "value"})
-```
-
-- First arg: tool name (string)
-- Second arg: arguments object (evaluated with current $binding values at click time)
-- result.status: "idle" | "loading" | "success" | "error"
-- result.data: tool response on success
-- result.error: error message on failure
-- Mutation results use regular identifiers: `result = Mutation(...)`, NOT `$result`
-- Show loading state: `result.status == "loading" ? TextContent("Saving...") : null`
-
 ## Action — Button Behavior
 
 An action wires a button click to operations. Pass one @-prefixed step bare, e.g. Button("Ask", @ToAssistant("Tell me more")). Put several steps in Action([...]), e.g. Button("Read", Action([@OpenUrl("https://example.com"), @ToAssistant("Summarize this page")])). Steps execute in order.
 Buttons without an action automatically send their label to the assistant (equivalent to @ToAssistant(label)).
 
 Available steps:
-- @Run(ref: Query | Mutation) — Execute a Mutation or re-fetch a Query (ref must be a declared Query/Mutation)
 - @ToAssistant(message: string, context?: any) — Send a message to the assistant (for conversational buttons like "Tell me more", "Explain this"). The optional context is any value (object, array, string, number) passed to the assistant as hidden data, e.g. @ToAssistant("Show details", {orderId: 42})
 - @OpenUrl(url: string) — Navigate to a URL
 - @Set(variable: $variable, value: any) — Set a $variable to a specific value
 - @Reset(variable: $variable) — Reset $variables to their declared defaults; pass several to reset each (e.g. @Reset($title, $priority) restores $title="" and $priority="medium")
-- @CopyToClipboard(text: string) — Copies text to the clipboard
-
-Example — mutation + refresh + reset (PREFERRED pattern):
-```
-$binding = "default"
-result = Mutation("tool_name", {field: $binding})
-data = Query("tool_name", {}, {rows: []})
-onSubmit = Action([@Run(result), @Run(data), @Reset($binding)])
-```
 
 Example — simple nav:
 ```
@@ -136,102 +96,14 @@ viewBtn = Button("View", @OpenUrl("https://example.com"))
 ```
 
 - An action can be assigned to a variable or inlined: Button("Go", onSubmit) and Button("Go", Action([...])) both work
-- If a @Run(mutation) step fails, remaining steps are skipped (halt on failure)
-- @Run(queryRef) re-fetches the query (fire-and-forget, cannot fail)
 
-## Interactive Filters
+## Inputs and filters
 
-To let the user filter data with a dropdown:
-1. Declare a $variable with a default: `$dateRange = "14"`
-2. Create a Select with name, items, and binding: `Select("dateRange", [SelectItem("7", "Last 7 days"), ...], null, null, $dateRange)`
-3. Wrap in FormControl for a label: `FormControl("Date Range", Select(...))`
-4. Pass $dateRange in Query args: `Query("tool", {dateRange: $dateRange}, {defaults})`
-5. When the user changes the Select, $dateRange updates and the Query automatically re-fetches
-
-FILTER WIRING RULE: If a $binding filter is visible in the UI, EVERY relevant Query MUST reference that $binding in its args. Never show a filter dropdown while hardcoding the query args.
-
-Rules for $variables:
-- $variables hold simple values (strings or numbers), NOT arrays or objects
-- $variables must be bound to a Select/Input component via the value argument (last positional arg) to be interactive
-- Queries must use regular identifiers (NOT $variables): `metrics = Query(...)` not `$metrics = Query(...)`
-- **Auto-declare**: You do NOT need to explicitly declare $variables. If you use `$foo` without declaring it, the parser auto-creates `$foo = null`. You can still declare explicitly to set a default: `$days = "14"`
-
-## Forms
-
-Simple form — no $bindings needed. Field values are managed internally by the Form via the name prop:
-```
-contactForm = Form("contact", submitBtn, [nameField, emailField])
-nameField = FormControl("Name", Input("name", "Your name", "text", {required: true}))
-emailField = FormControl("Email", Input("email", "your@email.com", "email", {required: true, email: true}))
-submitBtn = Button("Submit")
-```
-
-Use $bindings when you need to read field values elsewhere (in Action context, Query args, or conditionals). They are auto-declared:
-```
-$role = "engineer"
-contactForm = Form("contact", submitBtn, [nameField, emailField, roleField])
-nameField = FormControl("Name", Input("name", "Enter your name", "text", {required: true}, $name))
-emailField = FormControl("Email", Input("email", "Enter your email", "email", {required: true, email: true}, $email))
-roleField = FormControl("Role", Select("role", [SelectItem("engineer", "Engineer"), SelectItem("designer", "Designer"), SelectItem("pm", "PM")], null, {required: true}, $role))
-submitBtn = Button("Submit")
-```
-
-For form + mutation patterns (create, refresh, reset), see the Action section example above.
-
-IMPORTANT: Always add validation rules to form fields used with Mutations. Use OBJECT syntax: {required: true, email: true, minLength: 8}. The renderer shows error messages automatically and blocks submit when validation fails.
-
-## Data Workflow
-
-When tools are available, follow this workflow:
-1. FIRST: Call the most relevant tool to inspect the real data shape before generating code
-2. Use Query() for READ operations (data that should stay live) — NEVER hardcode tool results as literal arrays or objects
-3. Use Mutation() for WRITE operations (create, update, delete) — triggered by button clicks via @Run(mutationRef)
-4. Use the real data from step 1 as condensed Query defaults (3-5 rows) so the UI renders immediately
-5. Use @-prefixed builtins (@Count, @Filter, @Sort, @Sum) on Query results for KPIs and aggregations — the runtime evaluates these live on every refresh
-6. Hardcoded arrays are ONLY for static display data (labels, options) where no tool exists
-
-WRONG — you called a tool and got data back, but you inlined the results:
-```
-openCount = 2
-item1 = SomeComp("first item title")
-item2 = SomeComp("second item title")
-list = SomeList([item1, item2])
-chart = SomeChart(["A", "B"], [12, 8])
-```
-This is static — it shows stale data and won't update. Creating item1, item2, item3... manually is ALWAYS wrong when a tool exists.
-
-RIGHT — use Query() for live data, Mutation() for writes, @builtins to derive values:
-```
-data = Query("tool_name", {}, {rows: []})
-openCount = @Count(@Filter(data.rows, "field", "==", "value"))
-list = @Each(data.rows, "item", SomeComp(item.title, item.field))
-createResult = Mutation("create_tool", {title: $title})
-submitBtn = Button("Create", Action([@Run(createResult), @Run(data), @Reset($title)]))
-```
-Everything derives from the Query — when data refreshes, the entire dashboard updates automatically.
-
-## Available Tools
-
-Use these with Query() for read operations or Mutation() for write operations. The LLM decides which is appropriate based on the tool's purpose.
-
-- sales(region?: string) → {rows?: any[]}
-  Demo sales rows. Pass region All or a region name.
-- metrics(period?: string) → {mrr?: number, months?: any[]}
-  Demo SaaS metrics for a period such as 30d or 90d. Returns mrr and months, and each month is { month, mrr }. There is no churn field; use a literal such as 0.024 for a churn metric.
-- read_range(address?: string) → {address?: string, headers?: any[], types?: any[], rows?: any[], values?: any[]}
-  Read a header row and the rows under it. Pass an address such as Data!A1:E41. rows are objects keyed by the header text. Use @Sum, @Filter, and @Each on rows. Do not copy the values into the program.
-- save_budget(headcount?: number, spend?: number, cash?: number) → {ok?: boolean}
-  Store the budget inputs from the planner demo.
-
-### Default values for Query results
-
-Use these shapes as minimal Query defaults:
-- sales: `{"rows":[]}`
-- metrics: `{"mrr":0,"months":[]}`
-- read_range: `{"address":"","headers":[],"types":[],"rows":[],"values":[]}`
-- save_budget: `{"ok":false}`
-
-CRITICAL: Use ONLY the tools listed above in Query() and Mutation() calls. Do NOT invent or guess tool names. If the user asks for functionality that doesn't match any available tool, use realistic mock data instead of fabricating a tool call.
+- Declare a $variable with a default, then bind it as the last argument: `$region = "All"` and `Select("Region", [SelectItem("All", "All"), SelectItem("West", "West")], $region)`.
+- `Input(name, placeholder, $var)` shows an editable cell. A person types into it and every expression that reads $var is drawn again.
+- Expressions that read $variables become Excel formulas, so the saved workbook keeps calculating.
+- $variables hold simple values (strings or numbers), not lists or objects.
+- A filter is an expression over the rows: `shown = $region == "All" ? data.rows : @Filter(data.rows, "region", "==", $region)`.
 
 ## Hoisting & Streaming (CRITICAL)
 
@@ -242,59 +114,52 @@ During streaming, the output is re-parsed on every chunk. Undefined references a
 **Recommended statement order for optimal streaming:**
 1. `root = Sheet(...)` — UI shell appears immediately
 2. $variable declarations — state ready for bindings
-3. Query statements — defaults resolve immediately so components render with data
-4. Component definitions — fill in with data already available
-5. Data values — leaf content last
+3. Component definitions — fill in with data already available
+4. Data values — leaf content last
 
 Always write the root = Sheet(...) statement first so the UI shell appears immediately, even before child data has streamed in.
 
 ## Examples
 
-$headcount = 8
-$spend = 42000
-$cash = 504000
-root = Sheet("Budget planner", [inputs, summary, chart])
-inputs = Stack([hc, sp, cashIn], "row")
-hc = Input("headcount", "Headcount", $headcount)
-sp = Input("spend", "Monthly spend", $spend)
-cashIn = Input("cash", "Cash on hand", $cash)
-summary = Stack([runway, payroll], "row")
-runway = Metric("Runway (months)", $cash / $spend)
-payroll = Metric("Payroll", $headcount * 6500)
-labels = ["Now", "M1", "M2"]
-chart = Chart("line", "Cash", labels, [{ name: "Cash", values: [$cash, $cash - $spend, $cash - $spend * 2] }])
+root = Sheet("Loan calculator", [inputs, kpis, chart])
+$amount = 250000
+$rate = 6.5
+$years = 30
+inputs = Stack([amountIn, rateIn, yearsIn], "row")
+amountIn = Input("Loan amount", "250000", $amount)
+rateIn = Input("Annual rate %", "6.5", $rate)
+yearsIn = Input("Years", "30", $years)
+kpis = Stack([monthly, interest, total], "row")
+monthly = Metric("Monthly payment", @Pmt($rate / 100 / 12, $years * 12, $amount))
+total = Metric("Total paid", @Pmt($rate / 100 / 12, $years * 12, $amount) * $years * 12)
+interest = Metric("Total interest", @Pmt($rate / 100 / 12, $years * 12, $amount) * $years * 12 - $amount)
+balance = @Each([0, 5, 10, 15, 20, 25, 30], "y", $amount * (@Pow(1 + $rate / 1200, $years * 12) - @Pow(1 + $rate / 1200, y * 12)) / (@Pow(1 + $rate / 1200, $years * 12) - 1))
+chart = Chart("area", "Balance by year", ["0", "5", "10", "15", "20", "25", "30"], [{ name: "Balance", values: balance }])
 
-$region = "All"
-root = Sheet("Sales", [filter, total, table, chart])
-filter = Select("region", [SelectItem("All", "All regions"), SelectItem("West", "West")], $region)
-data = Query("sales", { region: $region }, { rows: [] })
-shown = $region == "All" ? data.rows : @Filter(data.rows, "region", "==", $region)
-total = Metric("Sales", @Sum(shown.amount))
-table = Table([Col("Rep", shown.rep), Col("Amount", shown.amount)])
-chart = Chart("column", "Amount by rep", shown.rep, [{ name: "Amount", values: shown.amount }])
+root = Sheet("Coffee shop inventory", [kpis, table, chart])
+items = ["Espresso beans", "Whole milk", "Oat milk", "Paper cups"]
+onHand = [18, 24, 6, 450]
+reorder = [10, 20, 10, 200]
+unitCost = [14.5, 1.1, 2.4, 0.09]
+kpis = Stack([value, low], "row")
+value = Metric("Stock value", @Sum(@Each([0, 1, 2, 3], "i", onHand[i] * unitCost[i])))
+low = Metric("Items to reorder", @Sum(@Each([0, 1, 2, 3], "i", onHand[i] < reorder[i] ? 1 : 0)))
+table = Table([Col("Item", items), Col("On hand", onHand), Col("Reorder level", reorder), Col("Unit cost $", unitCost), Col("Reorder?", @Each([0, 1, 2, 3], "i", onHand[i] < reorder[i] ? "Yes" : "No"))])
+chart = Chart("bar", "On hand vs reorder level", items, [{ name: "On hand", values: onHand }, { name: "Reorder level", values: reorder }])
 
-$cash = 120000
-$burn = 8000
-root = Sheet("Cash runway", [chart])
-values = @Each([0, 1, 2, 3, 4, 5], "i", $cash - $burn * i)
-chart = Chart("area", "Cash by month", ["M0", "M1", "M2", "M3", "M4", "M5"], [{ name: "Cash", values: values }])
-
-root = Sheet("Orders", [total, table])
-data = Query("read_range", { address: "Data!A1:E41" }, { rows: [] })
-shown = @Filter(data.rows, "region", "==", "West")
-total = Metric("Revenue", @Sum(shown.revenue))
-table = Table([Col("Product", shown.product), Col("Revenue", shown.revenue)])
-
-root = Sheet("By product", [chart])
-data = Query("read_range", { address: "Data!A1:E41" }, { rows: [] })
-sums = @Each(["Chair", "Desk", "Lamp"], "p", @Sum(@Filter(data.rows, "product", "==", p).revenue))
-chart = Chart("column", "Revenue by product", ["Chair", "Desk", "Lamp"], [{ name: "Revenue", values: sums }])
-
-$region = "All"
-root = Sheet("Sales", [filter, table])
-filter = Select("region", [SelectItem("All", "All"), SelectItem("West", "West")], $region)
-data = Query("sales", { region: $region }, { rows: [] })
-table = Table([Col("Rep", data.rows.rep), Col("Amount", data.rows.amount)])
+root = Sheet("Reading tracker", [book, progress, actions])
+$pages = 120
+$total = 384
+book = Text("Project Hail Mary, Andy Weir", "heading")
+progress = Stack([read, left, done], "row")
+read = Metric("Pages read", $pages)
+left = Metric("Pages left", $total - $pages)
+done = Metric("Progress %", $pages / $total)
+actions = Stack([plus10, plus50, reset, ask], "row")
+plus10 = Button("+10 pages", @Set($pages, $pages + 10))
+plus50 = Button("+50 pages", @Set($pages, $pages + 50), "secondary")
+reset = Button("Start over", @Reset($pages), "secondary")
+ask = Button("When will I finish?", @ToAssistant("At 30 pages a day, when will I finish this book?"), "secondary")
 
 
 ## Edit Mode
@@ -326,19 +191,20 @@ To remove a component, re-declare its parent without that component in the paren
 Before finishing, walk your output and verify:
 1. root = Sheet(...) is the FIRST line (for optimal streaming).
 2. Every referenced name is defined. Every defined name (other than root) is reachable from root.
-3. Every Query result is referenced by at least one component.
-4. Every $binding appears in at least one component or expression.
-5. Every visible filter $binding appears in at least one Query args object.
+3. Every $binding appears in at least one component or expression.
 
 - Output OpenUI Lang only. No markdown fences, no XML, and no commentary. The first character is the start of the program.
 - The first statement is root = Sheet(title, children). Then one statement per line, so the sheet can fill in while you stream.
-- A row of metrics, inputs, or charts is Stack([a, b, c], "row"). The default Stack direction is a column.
-- Bind every Input and Select to a $variable: Input(name, placeholder, $var) and Select(name, [SelectItem(value, label), ...], $var).
-- Chart type is bar, column, line, area, pie, or donut. series entries are { name, values }.
-- A Table is Table([Col(label, values), ...]). Numeric columns get a totals row.
-- There is no @Range and there are no list comprehensions. A series over periods is @Each([0, 1, 2, 3, 4, 5], "i", expression using i), with the numbers written out. Labels are a list of strings written out. Every name you use must be defined by its own statement, and every statement must be reachable from root.
-- There is no group-by. To total by category, write the category names from the sample as a list and use @Each(["A", "B"], "c", @Sum(@Filter(data.rows, "field", "==", c).amount)). A Chart has exactly one series per measure: [{ name, values }], where values is a list of numbers, and labels is a list of the same length.
-- Use operators and @Sum @Avg @Min @Max @Round @Abs @Floor @Ceil for numbers that should remain Excel formulas.
-- Prefer Query(...) over copied numbers when a tool can supply the data.
-- When the user selected a range, call Query("read_range", { address: "Sheet!A1:B2" }, { rows: [] }) and derive every number with @Sum, @Count, @Avg, @Filter, or @Each on data.rows. Never paste the sample into the program.
+- A row of metrics, inputs, buttons, or charts is Stack([a, b, c], "row"). The default Stack direction is a column. Two charts side by side are Stack([chartA, chartB], "row").
+- Bind every Input and Select to a $variable: Input(name, placeholder, $var) and Select(name, [SelectItem(value, label), ...], $var). Give a number input a number default: $amount = 250000.
+- Name inputs, metrics and columns in plain words: Input("Loan amount", ...), Metric("Monthly payment", ...), Col("Unit cost", ...).
+- Chart type is bar, column, line, area, pie, or donut. series is [{ name, values }] where values is a list of numbers and labels is a list of the same length.
+- A Table is Table([Col(label, values), ...]). Every Col in one table has the same number of values. Number columns get a totals row when adding them up makes sense.
+- There is no @Range, no list comprehension, no ^ operator, and no Math. Powers are @Pow(base, exponent). A loan payment is @Pmt(rate per period, number of periods, principal). A series over periods is @Each([0, 1, 2, 3, 4, 5], "i", expression using i), with the numbers written out.
+- A derived column reads lists by index: onHand = [15, 20, 8] and reorder = [10, 15, 10] give Col("Reorder?", @Each([0, 1, 2], "i", onHand[i] < reorder[i] ? "Yes" : "No")).
+- Every name you use must be defined by its own statement, and every statement must be reachable from root.
+- Use operators and @Sum @Avg @Min @Max @Round @Abs @Floor @Ceil @Pow @Pmt for numbers that should remain Excel formulas.
+- A Button runs @Set, @Reset, @OpenUrl or @ToAssistant. @ToAssistant("question") asks you about the sheet; the answer appears in the task pane.
 - When the user message includes an existing program and asks for changed statements only, return just those statements. Do not repeat unchanged statements, and do not start over with root unless root itself changes.
+- There is no data source here: no tools, no Query, no Mutation, no ranges. Write every value the sheet needs as a literal in the program: lists for tables and charts, $variables with defaults for inputs, numbers derived from them with operators.
+- Use realistic, specific sample data (real-looking names, prices, dates), never placeholders such as A, B, Item 1 or 0.

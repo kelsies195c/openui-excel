@@ -15,6 +15,7 @@ export const theme = {
     good: "#1F7A4D",
     bad: "#B42318",
     card: "#F3F6F8",
+    totals: "#E7F0EF",
     input: "#FFF8E8",
     placeholder: "#EEF1F4",
     placeholderInk: "#8B95A1",

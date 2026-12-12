@@ -68,27 +68,82 @@ export function shapeValues(values: unknown[][], formats?: string[][]): ShapedRa
   return { headers, types, rows };
 }
 
-/** What the model sees about a selection: the address, the shape, and a few rows. */
+export interface ColumnProfile {
+  header: string;
+  type: ColumnType;
+  /** Every distinct text value, in first-seen order, when there are at most 40. */
+  values?: string[];
+  distinct: number;
+  min?: number;
+  max?: number;
+  sum?: number;
+}
+
+/** Per column: distinct values of text columns, and min, max and sum of number columns. */
+export function profileColumns(shaped: ShapedRange): ColumnProfile[] {
+  return shaped.headers.map((header, index) => {
+    const type = shaped.types[index];
+    const cells = shaped.rows.map((row) => row[header]).filter((value) => value != null && value !== "");
+    const distinct = [...new Set(cells.map(String))];
+    if (type === "number") {
+      const numbers = cells.filter((value): value is number => typeof value === "number");
+      const sum = numbers.reduce((total, value) => total + value, 0);
+      return {
+        header,
+        type,
+        distinct: distinct.length,
+        min: numbers.length ? Math.min(...numbers) : undefined,
+        max: numbers.length ? Math.max(...numbers) : undefined,
+        sum: Math.round(sum * 100) / 100,
+      };
+    }
+    return { header, type, distinct: distinct.length, values: distinct.length <= 40 ? distinct : undefined };
+  });
+}
+
+function describeColumn(column: ColumnProfile, format: string | null | undefined): string {
+  const shown = format ? `, format ${format}` : "";
+  if (column.type === "number") {
+    return `- ${column.header} (number${shown}): min ${column.min ?? "-"}, max ${column.max ?? "-"}, sum ${column.sum ?? "-"}`;
+  }
+  if (column.values) {
+    const kind = column.type === "date" ? "date" : "text";
+    return `- ${column.header} (${kind}${shown}): ${column.distinct} distinct: ${column.values.map((value) => JSON.stringify(value)).join(", ")}`;
+  }
+  return `- ${column.header} (${column.type}${shown}): ${column.distinct} distinct values`;
+}
+
+/** What the model sees about a selection: the address, every column's profile, and a few rows. */
 export function selectionBrief(input: {
   address: string;
   headers: string[];
   types: ColumnType[];
   rows: Record<string, unknown>[];
   dataRows: number;
+  profile?: ColumnProfile[];
+  formats?: (string | null)[];
 }): string {
   const sample = input.rows.slice(0, 5);
   const lines = [
     input.headers.join(" | "),
     ...sample.map((row) => input.headers.map((header) => String(row[header] ?? "")).join(" | ")),
   ];
+  const profile = input.profile ?? [];
+  const groupable = profile.find((column) => column.type === "string" && column.values && column.values.length > 1);
+  const measure = profile.find((column) => column.type === "number");
+  const example =
+    groupable && measure
+      ? `For a total per ${groupable.header}: labels = @Distinct(data.rows.${groupable.header}) and values = @Each(labels, "k", @Sum(@Filter(data.rows, "${groupable.header}", "==", k).${measure.header})). @Distinct lists every category, so none is missed.`
+      : "For a total per category use labels = @Distinct(data.rows.<column>) and @Each over those labels.";
   return [
-    `The user selected ${input.address} (a header row plus ${input.dataRows} data rows).`,
-    `Headers: ${input.headers.join(", ")}`,
-    `Column types: ${input.types.join(", ")}`,
-    "Sample:",
+    `The user selected ${input.address}: a header row plus ${input.dataRows} data rows.`,
+    "Columns (exact field names, case-sensitive):",
+    ...profile.map((column, index) => describeColumn(column, input.formats?.[index])),
+    "First rows:",
     lines.join("\n"),
-    `Build the UI with Query("read_range", { address: "${input.address}" }, { rows: [] }).`,
-    "Use @Each, @Sum, @Count, @Avg, and @Filter on data.rows. Do not copy these numbers into the program.",
-    "The host draws the UI on a new sheet. Do not write to the data sheet.",
+    `Read the data with data = Query("read_range", { address: "${input.address}" }, { rows: [] }).`,
+    "Derive every number with @Sum, @Count, @Avg, @Min, @Max, @Filter and @Each on data.rows. Do not copy these numbers into the program.",
+    example,
+    "Use only the field names listed above. The host draws the UI on a new sheet and never writes the data sheet.",
   ].join("\n");
 }

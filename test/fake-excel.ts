@@ -34,9 +34,11 @@ interface TableData {
 }
 
 interface SheetData {
+  id: string;
   name: string;
   cells: Map<string, Cell>;
   colWidth: number;
+  colWidths: Map<number, number>;
   rowHeights: Map<number, number>;
   showGridlines: boolean;
   visibility: string;
@@ -58,6 +60,14 @@ export interface FakeExcel extends ExcelHost {
   triggerChanged(address: string, value: unknown, sheetName?: string): void;
   /** A rectangular selection, used by describeSelection. */
   selectRange(sheet: string, row: number, col: number, rows: number, cols: number): void;
+  /** Event handlers still attached to a sheet: selection plus change. */
+  handlerCount(sheet: string): number;
+  /** Delete a sheet, as a person would from the tab menu. */
+  deleteSheet(name: string): void;
+  /** Make another sheet the active one. */
+  activate(name: string): void;
+  /** Sheet names in order. */
+  sheetNames(): string[];
 }
 
 const blank = (): Cell => ({
@@ -84,15 +94,18 @@ export function createFakeExcel(options?: { excelApi18?: boolean }): FakeExcel {
   const excelApi18 = options?.excelApi18 !== false;
   let syncCount = 0;
   let active = "Sheet1";
+  let nextId = 1;
   const picked = { sheet: "Sheet1", row: 0, col: 0, rows: 1, cols: 1 };
 
   const ensure = (name: string): SheetData => {
     let sheet = sheets.get(name);
     if (!sheet) {
       sheet = {
+        id: `{sheet-${nextId++}}`,
         name,
         cells: new Map(),
         colWidth: 48, // Excel default column, in points
+        colWidths: new Map(),
         rowHeights: new Map(),
         showGridlines: true,
         visibility: "visible",
@@ -109,6 +122,14 @@ export function createFakeExcel(options?: { excelApi18?: boolean }): FakeExcel {
   };
   ensure("Sheet1");
 
+  /** Like Excel, getItem takes a name or an id. */
+  function byKey(key: string): SheetData | null {
+    const named = sheets.get(key);
+    if (named) return named;
+    for (const sheet of sheets.values()) if (sheet.id === key) return sheet;
+    return null;
+  }
+
   function cell(sheet: SheetData, row: number, col: number): Cell {
     const key = `${row},${col}`;
     let found = sheet.cells.get(key);
@@ -119,16 +140,21 @@ export function createFakeExcel(options?: { excelApi18?: boolean }): FakeExcel {
     return found;
   }
 
-  function createContext(): ExcelContext & { queue(job: () => void): void; flush(): void } {
+  function createContext(): ExcelContext & { queue(job: () => void): void; flush(): void; batch: Batch } {
     const jobs: Array<() => void> = [];
     const ctx = {
+      batch: { deleted: false, added: new Set<object>() } as Batch,
       queue(job: () => void) {
         jobs.push(job);
       },
       async sync() {
-        for (const job of jobs) job();
-        jobs.length = 0;
-        syncCount += 1;
+        try {
+          for (const job of jobs) job();
+        } finally {
+          jobs.length = 0;
+          ctx.batch = { deleted: false, added: new Set<object>() };
+          syncCount += 1;
+        }
       },
       flush() {
         for (const job of jobs) job();
@@ -145,9 +171,9 @@ export function createFakeExcel(options?: { excelApi18?: boolean }): FakeExcel {
             });
           },
           getActiveWorksheet: () => handle(ensure(active), ctx),
-          getItemOrNullObject: (name: string) => handle(sheets.get(name) ?? null, ctx),
+          getItemOrNullObject: (name: string) => handle(byKey(name), ctx),
           getItem: (name: string) => {
-            const found = sheets.get(name) ?? null;
+            const found = byKey(name);
             if (!found) {
               ctx.queue(() => {
                 throw new Error(`ItemNotFound: worksheet ${name}`);
@@ -167,6 +193,7 @@ export function createFakeExcel(options?: { excelApi18?: boolean }): FakeExcel {
 
   function handle(data: SheetData | null, ctx: ReturnType<typeof createContext>): ExcelSheet {
     const sheet: ExcelSheet = {
+      id: data?.id ?? "",
       name: data?.name ?? "",
       isNullObject: data == null,
       get showGridlines() {
@@ -186,7 +213,8 @@ export function createFakeExcel(options?: { excelApi18?: boolean }): FakeExcel {
           if (properties.includes("isNullObject")) sheet.isNullObject = data == null;
         });
       },
-      getRangeByIndexes: (row, col, rowCount, colCount) => range(data, ctx, row, col, rowCount, colCount),
+      getRangeByIndexes: (row, col, rowCount, colCount) =>
+        range(data, ctx, row, col, rowCount, colCount, (formula) => (data ? subtotal(data, formula) : undefined)),
       tables: {
         add: (source, hasHeaders) => addTable(data, ctx, source, hasHeaders),
         getItem: (name) => tableHandle(data, ctx, name),
@@ -209,14 +237,25 @@ export function createFakeExcel(options?: { excelApi18?: boolean }): FakeExcel {
       },
       onSelectionChanged: {
         add(handler: (args: { address: string }) => void) {
-          data?.selection.push((address) => handler({ address }));
+          const listener = (address: string) => handler({ address });
+          data?.selection.push(listener);
+          return {
+            remove() {
+              if (data) data.selection = data.selection.filter((item) => item !== listener);
+            },
+          };
         },
       },
       onChanged: {
         add(handler: (args: ChangedArgs) => void) {
-          data?.changed.push((address, value, source) =>
-            handler({ address, triggerSource: source, details: { valueAfter: value } }),
-          );
+          const listener = (address: string, value: unknown, source: string) =>
+            handler({ address, triggerSource: source, details: { valueAfter: value } });
+          data?.changed.push(listener);
+          return {
+            remove() {
+              if (data) data.changed = data.changed.filter((item) => item !== listener);
+            },
+          };
         },
       },
       activate() {
@@ -271,6 +310,22 @@ export function createFakeExcel(options?: { excelApi18?: boolean }): FakeExcel {
     },
     supports: (set, version) => excelApi18 && set === "ExcelApi" && Number(version) <= 1.8,
     run: async (batch) => batch(createContext()),
+    async release(handles) {
+      for (const item of handles) item.remove();
+    },
+    handlerCount: (name) => {
+      const sheet = sheets.get(name);
+      return sheet ? sheet.selection.length + sheet.changed.length : 0;
+    },
+    deleteSheet(name: string) {
+      sheets.delete(name);
+      if (active === name) active = [...sheets.keys()].find((key) => sheets.get(key)?.visibility !== "hidden") ?? "Sheet1";
+    },
+    activate(name: string) {
+      ensure(name);
+      active = name;
+    },
+    sheetNames: () => [...sheets.keys()],
     snapshot: (name = active) => snap(ensure(name)),
     value: (name, row, col) => sheets.get(name)?.cells.get(`${row},${col}`)?.value,
     get selection() {
@@ -305,6 +360,14 @@ export function createFakeExcel(options?: { excelApi18?: boolean }): FakeExcel {
 }
 
 const rangeSheet = new WeakMap<object, SheetData>();
+
+/** What one sync has done so far, for the refusals Excel on the web makes within a batch. */
+interface Batch {
+  deleted: boolean;
+  added: Set<object>;
+}
+
+type Queue = { queue(job: () => void): void; batch?: Batch };
 
 function range(
   data: SheetData | null,
@@ -375,7 +438,9 @@ function range(
       },
       set columnWidth(value: number) {
         ctx.queue(() => {
-          if (data) data.colWidth = value;
+          if (!data) return;
+          data.colWidth = value;
+          for (let c = col; c < col + colCount; c++) data.colWidths.set(c, value);
         });
       },
       set rowHeight(value: number) {
@@ -451,6 +516,13 @@ function range(
     clear() {
       ctx.queue(() => {
         if (!data) return;
+        if (rowCount * colCount > 4000) {
+          for (const key of [...data.cells.keys()]) {
+            const [r, c] = key.split(",").map(Number);
+            if (r >= row && r < row + rowCount && c >= col && c < col + colCount) data.cells.delete(key);
+          }
+          return;
+        }
         for (let r = row; r < row + rowCount; r++) {
           for (let c = col; c < col + colCount; c++) {
             const item = data.cells.get(`${r},${c}`);
@@ -508,6 +580,9 @@ function range(
             for (const handler of data.changed) handler(toA1(row + r, col + c), value, "ThisLocalAddin");
           });
         });
+        if (matrix.some((line) => line.some((value) => value !== "" && value != null))) {
+          autoExpand(data, row, col, matrix.length, matrix[0]?.length ?? 0);
+        }
         loaded = matrix;
       });
     },
@@ -529,6 +604,9 @@ function range(
             }
           });
         });
+        if (matrix.some((line) => line.some((value) => value !== "" && value != null))) {
+          autoExpand(data, row, col, matrix.length, matrix[0]?.length ?? 0);
+        }
       });
     },
   });
@@ -549,6 +627,14 @@ function range(
   });
   if (data) rangeSheet.set(api, data);
   return api as unknown as ExcelRange;
+}
+
+/** Like Excel: a value written in the row right under a table pulls that row into the table. */
+function autoExpand(data: SheetData, row: number, col: number, rows: number, cols: number): void {
+  for (const table of data.tables) {
+    const under = table.row + table.rows;
+    if (row <= under && row + rows > under && col < table.col + table.cols && col + cols > table.col) table.rows += 1;
+  }
 }
 
 function take(sheet: SheetData, row: number, col: number): Cell {
@@ -586,7 +672,7 @@ function paintBorder(
 
 function addTable(
   data: SheetData | null,
-  ctx: { queue(job: () => void): void },
+  ctx: Queue,
   source: ExcelRange,
   _hasHeaders: boolean,
 ): ExcelTable {
@@ -600,31 +686,25 @@ function addTable(
   };
   ctx.queue(() => {
     data?.tables.push(table);
+    (ctx as Queue & { batch: Batch }).batch?.added.add(table);
   });
   return tableApi(data, ctx, () => table, (name) => {
     table.name = name;
   });
 }
 
-function tableHandle(data: SheetData | null, ctx: { queue(job: () => void): void }, name: string): ExcelTable {
+function tableHandle(data: SheetData | null, ctx: Queue, name: string): ExcelTable {
   return tableApi(data, ctx, () => data?.tables.find((table) => table.name === name) ?? null, () => {});
 }
 
-/** SUBTOTAL(109 | 101, Table[Column]) over a fake table: the two totals functions the applier writes. */
+/** SUBTOTAL(109 | 101, B2:B9): the two totals functions the applier writes, over one column. */
 function subtotal(data: SheetData, formula: string): number | undefined {
-  const match = /^=SUBTOTAL\((109|101),([A-Za-z0-9_]+)\[(.+)\]\)$/.exec(formula);
+  const match = /^=SUBTOTAL\((109|101),([A-Z]+)(\d+):([A-Z]+)(\d+)\)$/.exec(formula);
   if (!match) return undefined;
-  const table = data.tables.find((item) => item.name === match[2]);
-  if (!table) return undefined;
-  const header = match[3].replace(/'(.)/g, "$1");
-  let index = -1;
-  for (let c = 0; c < table.cols; c++) {
-    if (String(take(data, table.row, table.col + c).value) === header) index = c;
-  }
-  if (index < 0) return undefined;
+  const col = match[2].split("").reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0) - 1;
   const values: number[] = [];
-  for (let r = 1; r < table.rows; r++) {
-    const value = take(data, table.row + r, table.col + index).value;
+  for (let r = Number(match[3]) - 1; r <= Number(match[5]) - 1; r++) {
+    const value = take(data, r, col).value;
     if (typeof value === "number") values.push(value);
   }
   const sum = values.reduce((total, value) => total + value, 0);
@@ -633,7 +713,7 @@ function subtotal(data: SheetData, formula: string): number | undefined {
 
 function tableApi(
   data: SheetData | null,
-  ctx: { queue(job: () => void): void },
+  ctx: Queue,
   find: () => TableData | null,
   rename: (name: string) => void,
 ): ExcelTable {
@@ -662,6 +742,14 @@ function tableApi(
       ctx.queue(() => {
         const table = find();
         if (!data || !table || !value) return;
+        // Excel on the web refuses showTotals when a merged range sits below the table's columns.
+        for (const [key, item] of data.cells) {
+          const [r, c] = key.split(",").map(Number);
+          const merged = item.mergeRows > 1 || item.mergeCols > 1;
+          if (merged && r >= table.row + table.rows && c + item.mergeCols > table.col && c < table.col + table.cols) {
+            throw new Error("GeneralException at Table.showTotals");
+          }
+        }
         const label = take(data, table.row + table.rows, table.col);
         label.value = "Total";
         label.bold = true;
@@ -670,6 +758,11 @@ function tableApi(
         last.formula = `=SUBTOTAL(109,${table.name}[${lastHeader}])`;
         last.value = subtotal(data, last.formula) ?? null;
       });
+    },
+    getRange() {
+      const table = find();
+      if (!table) throw new Error("ItemNotFound: table");
+      return range(data, ctx, table.row, table.col, table.rows, table.cols);
     },
     getTotalRowRange() {
       const table = find();
@@ -683,6 +776,8 @@ function tableApi(
         const table = find();
         if (!data || !table) return;
         data.tables = data.tables.filter((item) => item !== table);
+        const batch = (ctx as Queue & { batch: Batch }).batch;
+        if (batch) batch.deleted = true;
       });
     },
   } as ExcelTable;
@@ -763,7 +858,16 @@ function chartApi(ctx: { queue(job: () => void): void }, find: () => ChartData |
       },
     },
     legend: { visible: true },
-    axes: { categoryAxis: { tickLabelPosition: "NextToAxis" } },
+    axes: {
+      categoryAxis: { tickLabelPosition: "NextToAxis" },
+      valueAxis: {
+        set minimum(value: number) {
+          later((chart) => {
+            chart.minimum = value;
+          });
+        },
+      },
+    },
     setData(source: ExcelRange) {
       later((chart) => readChart(chart, source));
     },
@@ -878,6 +982,7 @@ function snap(sheet: SheetData): SheetSnapshot {
     name: sheet.name,
     showGridlines: sheet.showGridlines,
     colWidth: sheet.colWidth,
+    colWidths: Array.from({ length: Math.max(cols, 12) }, (_, c) => sheet.colWidths.get(c) ?? 48),
     rows,
     cols: Math.max(cols, 12),
     cells,

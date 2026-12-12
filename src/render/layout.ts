@@ -688,7 +688,7 @@ function seriesOf(value: unknown, fallback: string): ChartOp["series"] {
 
 export function renderTree(root: unknown, options: RenderOptions = {}): RenderResult {
   const ctx: Ctx = { ops: [], unknown: [], anchors: {}, state: options.state ?? {} };
-  ctx.ops.push({ kind: "columns", count: theme.cols, width: theme.colWidth });
+  ctx.ops.push({ kind: "columns", widths: Array.from({ length: theme.cols }, () => theme.colWidth) });
   ctx.ops.push({ kind: "gridlines", hide: true });
   if (root == null) return { ops: ctx.ops, region: { rows: 0, cols: theme.cols }, unknown: [], anchors: {} };
   const rows = paint(root, 0, 0, theme.cols, ctx);

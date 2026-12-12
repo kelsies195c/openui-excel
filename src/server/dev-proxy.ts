@@ -21,7 +21,7 @@ function chatEnv() {
 
 /**
  * POST /api/chat on the dev server. The browser never sees the key.
- * In-memory rate limit: 30 requests per IP per hour, for this process only.
+ * In-memory rate limit: RATE_LIMIT (120) requests per IP per hour, for this process only.
  */
 export function chatProxyPlugin(): Plugin {
   const limiter = new RateLimit();
@@ -57,6 +57,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, limiter: RateLi
   const ip = req.socket.remoteAddress || "unknown";
   if (!limiter.allow(ip)) {
     res.statusCode = 429;
+    res.setHeader("Retry-After", String(limiter.retryAfter(ip)));
     res.end("Too many requests");
     return;
   }
@@ -80,6 +81,8 @@ async function handle(req: IncomingMessage, res: ServerResponse, limiter: RateLi
     body: prepared.body,
   });
   res.statusCode = upstream.status;
+  const retry = upstream.headers.get("retry-after");
+  if (retry) res.setHeader("Retry-After", retry);
   const type = upstream.headers.get("content-type");
   if (type) res.setHeader("Content-Type", type);
   res.setHeader("Cache-Control", "no-store");

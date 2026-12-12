@@ -27,7 +27,14 @@ export interface ExcelSelection {
   load(properties: string): void;
 }
 
+/** What `onChanged.add` and friends return. Removing it needs the context it was added in. */
+export interface EventHandle {
+  remove(): void;
+}
+
 export interface ExcelSheet {
+  /** Stable across renames. `worksheets.getItem` accepts it as well as the name. */
+  id: string;
   name: string;
   isNullObject: boolean;
   showGridlines: boolean;
@@ -47,8 +54,8 @@ export interface ExcelSheet {
     load(properties: string): void;
     items: ExcelChart[];
   };
-  onSelectionChanged: { add(handler: (args: { address: string }) => void): void };
-  onChanged: { add(handler: (args: ChangedArgs) => void): void };
+  onSelectionChanged: { add(handler: (args: { address: string }) => void): EventHandle };
+  onChanged: { add(handler: (args: ChangedArgs) => void): EventHandle };
   freezePanes: { freezeRows(rows: number): void };
 }
 
@@ -91,6 +98,7 @@ export interface ExcelTable {
   style: string;
   showTotals: boolean;
   getTotalRowRange(): ExcelRange;
+  getRange(): ExcelRange;
   delete(): void;
 }
 
@@ -99,7 +107,10 @@ export interface ExcelChart {
   chartType: string;
   title: { text: string };
   legend: { visible: boolean };
-  axes: { categoryAxis: { tickLabelPosition: string } };
+  axes: {
+    categoryAxis: { tickLabelPosition: string };
+    valueAxis: { minimum: number };
+  };
   series: {
     getItemAt(index: number): {
       points: { getItemAt(index: number): { format: { fill: { setSolidColor(color: string): void } } } };
@@ -118,4 +129,6 @@ export interface ExcelHost {
   run<T>(batch: (context: ExcelContext) => Promise<T>): Promise<T>;
   /** Office.context.requirements.isSetSupported */
   supports(requirementSet: string, version: string): boolean;
+  /** Remove event handlers, each in the request context it was added in. */
+  release(handles: EventHandle[]): Promise<void>;
 }

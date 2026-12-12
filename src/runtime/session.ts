@@ -15,9 +15,10 @@ import {
   type QueryManager,
   type Store,
 } from "@openuidev/lang-core";
-import { excelLibrary } from "../library/excel";
-import { applyFrame, describeError, resetSheet } from "../office/apply";
-import type { ExcelHost, ExcelSheet } from "../office/types";
+import { excelLibrary, runtimeFunctions } from "../library/excel";
+import { applyFrame, describeError, resetSheet, type DrawTarget } from "../office/apply";
+import { createOwnedSheet, saveProgram } from "../office/registry";
+import type { EventHandle, ExcelHost, ExcelSheet } from "../office/types";
 import { parseAddress, toA1 } from "../render/address";
 import { applyFormulas, statementExprs } from "../render/formula";
 import { renderTree } from "../render/layout";
@@ -32,7 +33,8 @@ export interface FrameInfo {
 }
 
 export interface SessionOptions {
-  sheetName?: string;
+  /** An owned sheet to draw on. Without one, the first draw creates a new `OpenUI n` sheet. */
+  sheetId?: string;
   /** Apply at most once per interval while chunks are arriving. The last chunk always applies. */
   intervalMs?: number;
   /** Wait this long after a source-cell edit before re-reading `read_range` queries. */
@@ -41,6 +43,8 @@ export interface SessionOptions {
   onAction?: (event: ActionEvent) => void;
   /** A frame that failed in the background. The next frame redraws from a clean region. */
   onError?: (message: string) => void;
+  /** Excel refused a frame and the session redrew the sheet from scratch, which worked. */
+  onRecovered?: (message: string) => void;
 }
 
 export interface Session {
@@ -60,9 +64,19 @@ export interface Session {
   program(): string;
   /** Merge a patch into the program and draw the result. Returns the statement names that changed. */
   applyPatch(patch: string): Promise<string[]>;
+  /** Draw a saved program from scratch, for a sheet a reloaded pane has not drawn yet. */
+  restore(program: string): Promise<void>;
+  /** The owned sheet this session draws on, once it has one. */
+  target(): DrawTarget | null;
+  /** Fields the program reads from a range that has no such column. */
+  warnings(): string[];
+  /** Remove every event handler and stop drawing. A disposed session does nothing. */
+  dispose(): Promise<void>;
+  /** Event handlers this session holds: its own sheet's, and one per source sheet. */
+  handlerCount(): number;
 }
 
-const PARK = toA1(0, 12);
+const PARK = toA1(0, 0);
 
 export function createSession(host: ExcelHost, options: SessionOptions = {}): Session {
   const interval = options.intervalMs ?? 250;
@@ -71,8 +85,12 @@ export function createSession(host: ExcelHost, options: SessionOptions = {}): Se
   let queries: QueryManager = createQueryManager(createTools(host));
   /** What the sheet shows. null means unknown: the next frame resets the region and draws everything. */
   let lastOps: Op[] | null = null;
-  let sheetName: string | null = null;
-  let watchedSheet: string | null = null;
+  let target: DrawTarget | null = null;
+  let watched = false;
+  let ownHandles: EventHandle[] = [];
+  const sourceHandles = new Map<string, EventHandle>();
+  let disposed = false;
+  let savedProgram = "";
   let source = "";
   let ended = false;
   let running: Promise<void> | null = null;
@@ -110,6 +128,8 @@ export function createSession(host: ExcelHost, options: SessionOptions = {}): Se
 
   function contextFor(result: ParseResult): EvaluationContext {
     const ctx: EvaluationContext = {
+      // Library functions (@Pow, @Pmt, @Distinct, @Upper) evaluate only when the context carries them.
+      functions: runtimeFunctions,
       getState: (name) => store.get(name) ?? null,
       resolveRef: (name) => {
         if (result.queryStatements.some((item) => item.statementId === name)) return queries.getResult(name);
@@ -134,7 +154,8 @@ export function createSession(host: ExcelHost, options: SessionOptions = {}): Se
     );
   }
 
-  async function draw(final: boolean): Promise<void> {
+  async function draw(final: boolean, recovering = false): Promise<void> {
+    if (disposed) return;
     const result = parser.getResult(final);
     store.initialize(result.stateDeclarations ?? {}, {});
     const ctx = contextFor(result);
@@ -148,23 +169,38 @@ export function createSession(host: ExcelHost, options: SessionOptions = {}): Se
     applyFormulas(frame.ops, frame.anchors, result.root, { cells, resolve: statementExprs(source) });
     const started = Date.now();
     try {
-      if (lastOps === null || sheetName === null) {
-        sheetName = await resetSheet(host, options.sheetName);
+      if (lastOps === null || target === null) {
+        let id = target?.id ?? options.sheetId;
+        if (!id) id = (await createOwnedSheet(host)).id;
+        target = await resetSheet(host, id);
         lastOps = [];
       }
       const diff = diffOps(lastOps, frame.ops);
       if (diff.added.length + diff.updated.length + diff.removed.length === 0) {
-        await watchSources().catch(report);
+        await afterDraw(final);
         return;
       }
-      await applyFrame(host, diff, frame, sheetName, watch);
+      await applyFrame(host, diff, frame, target, watch);
       lastOps = frame.ops;
     } catch (error) {
       lastOps = null;
-      throw error;
+      if (recovering || disposed) throw error;
+      // Excel refused part of the frame. Start the sheet over and draw everything once more,
+      // so the buttons and inputs line up with what is on the sheet again.
+      await draw(final, true);
+      options.onRecovered?.(describeError(error));
+      return;
     }
     options.onFrame?.({ ms: Date.now() - started, ops: frame.ops.length, final });
+    await afterDraw(final);
+  }
+
+  async function afterDraw(final: boolean): Promise<void> {
     await watchSources().catch(report);
+    if (final && ended && target && source !== savedProgram) {
+      savedProgram = source;
+      await saveProgram(host, target.slot, source).catch(report);
+    }
   }
 
   function scheduleSource(): void {
@@ -189,21 +225,28 @@ export function createSession(host: ExcelHost, options: SessionOptions = {}): Se
       if (parsed?.sheet) names.add(parsed.sheet);
     }
     const key = [...names].sort().join("|");
-    if (key === watchedSources) return;
-    const known = new Set(watchedSources.split("|").filter(Boolean));
+    if (key === watchedSources || disposed) return;
     watchedSources = key;
+    // Sheets the program no longer reads lose their handler.
+    const stale = [...sourceHandles.keys()].filter((name) => !names.has(name));
+    if (stale.length) {
+      const handles = stale.map((name) => sourceHandles.get(name)!);
+      for (const name of stale) sourceHandles.delete(name);
+      await host.release(handles);
+    }
     for (const name of names) {
-      if (known.has(name)) continue;
+      if (sourceHandles.has(name)) continue;
       await host.run(async (context) => {
         const sheet = context.workbook.worksheets.getItemOrNullObject(name);
         sheet.load("isNullObject");
         await context.sync();
         if (sheet.isNullObject) return;
         // The render never writes this sheet. A scripted edit is still a real change.
-        sheet.onChanged.add(() => {
-          scheduleSource();
+        const handle = sheet.onChanged.add(() => {
+          if (!disposed) scheduleSource();
         });
         await context.sync();
+        sourceHandles.set(name, handle);
       });
     }
   }
@@ -249,17 +292,21 @@ export function createSession(host: ExcelHost, options: SessionOptions = {}): Se
     for (const done of waiting) done();
   }
 
+  /** One selection and one change handler on the session's own sheet, for its whole life. */
   function watch(sheet: ExcelSheet): void {
-    if (watchedSheet === sheetName) return;
-    watchedSheet = sheetName;
-    sheet.onSelectionChanged.add((event) => {
-      pending = onSelect(event.address).catch(report);
-    });
-    sheet.onChanged.add((event) => {
-      // Our own writes fire this too. Only a person's edit should reach the store.
-      if (event.triggerSource === "ThisLocalAddin") return;
-      pending = onEdit(event.address, event.details).catch(report);
-    });
+    if (watched || disposed) return;
+    watched = true;
+    ownHandles = [
+      sheet.onSelectionChanged.add((event) => {
+        if (disposed) return;
+        pending = onSelect(event.address).catch(report);
+      }),
+      sheet.onChanged.add((event) => {
+        // Our own writes fire this too. Only a person's edit should reach the store.
+        if (disposed || event.triggerSource === "ThisLocalAddin") return;
+        pending = onEdit(event.address, event.details).catch(report);
+      }),
+    ];
   }
 
   function hit(address: string): { row: number; col: number } | null {
@@ -301,8 +348,8 @@ export function createSession(host: ExcelHost, options: SessionOptions = {}): Se
   }
 
   async function readCell(row: number, col: number): Promise<unknown> {
-    if (!sheetName) return null;
-    const name = sheetName;
+    if (!target) return null;
+    const name = target.id;
     return host.run(async (context) => {
       const range = context.workbook.worksheets.getItem(name).getRangeByIndexes(row, col, 1, 1);
       range.load("values");
@@ -311,11 +358,12 @@ export function createSession(host: ExcelHost, options: SessionOptions = {}): Se
     });
   }
 
+  /** Move the selection to the title, so the same button cell can be clicked again. */
   async function park(): Promise<void> {
-    if (!sheetName) return;
-    const name = sheetName;
+    if (!target || disposed) return;
+    const id = target.id;
     await host.run(async (context) => {
-      context.workbook.worksheets.getItem(name).getRangeByIndexes(0, 12, 1, 1).select();
+      context.workbook.worksheets.getItem(id).getRangeByIndexes(0, 0, 1, 1).select();
       await context.sync();
     });
   }
@@ -411,6 +459,41 @@ export function createSession(host: ExcelHost, options: SessionOptions = {}): Se
       restart();
       await flush(false);
     },
+    async restore(program: string) {
+      restart();
+      source = program;
+      savedProgram = program;
+      parser.push(program, true);
+      ended = true;
+      await flush(true);
+    },
+    target() {
+      return target;
+    },
+    warnings() {
+      return fieldWarnings(source, (name) => {
+        const result = queries.getResult(name) as { address?: unknown; headers?: unknown } | null;
+        if (!result || !Array.isArray(result.headers) || result.headers.length === 0) return null;
+        return { address: String(result.address ?? name), headers: result.headers.map(String) };
+      });
+    },
+    async dispose() {
+      if (disposed) return;
+      disposed = true;
+      if (timer) clearTimeout(timer);
+      timer = null;
+      if (sourceTimer) clearTimeout(sourceTimer);
+      sourceTimer = null;
+      releaseWaiters();
+      queries.dispose();
+      const handles = [...ownHandles, ...sourceHandles.values()];
+      ownHandles = [];
+      sourceHandles.clear();
+      await host.release(handles);
+    },
+    handlerCount() {
+      return ownHandles.length + sourceHandles.size;
+    },
     errors() {
       const schema = excelLibrary.toJSONSchema();
       const names = Object.keys(schema.$defs ?? {});
@@ -446,7 +529,7 @@ export function statementMap(source: string): Map<string, string> {
       flush();
       name = match[1];
       body = line;
-    } else if (name) body += `\n${line}`;
+    } else if (name && line.trim()) body += `\n${line}`;
   }
   flush();
   return map;
@@ -472,6 +555,55 @@ function coerce(previous: unknown, raw: unknown, binding: BindingOp): unknown {
     if (Number.isFinite(numeric)) return numeric;
   }
   return raw;
+}
+
+/**
+ * Fields a program reads from a `read_range` result that the range does not have. A typo such as
+ * `data.rows.Price` on a sheet whose header is `price` would otherwise read as empty and draw zeros.
+ */
+export function fieldWarnings(
+  source: string,
+  columnsOf: (query: string) => { address: string; headers: string[] } | null,
+): string[] {
+  const statements = statementMap(source);
+  const queries = [...statements].filter(([, body]) => /Query\(\s*"read_range"/.test(body)).map(([name]) => name);
+  const warnings: string[] = [];
+  for (const query of queries) {
+    const columns = columnsOf(query);
+    if (!columns) continue;
+    const known = new Set(columns.headers);
+    // Names that hold rows of this query: `shown = $r == "All" ? data.rows : @Filter(data.rows, ...)`.
+    const aliases = new Set<string>();
+    const mentions = (body: string) =>
+      new RegExp(`\\b${query}\\.rows\\b`).test(body) || [...aliases].some((alias) => new RegExp(`\\b${alias}\\b`).test(body));
+    for (let pass = 0; pass < 4; pass++) {
+      for (const [name, body] of statements) {
+        const expr = body.slice(body.indexOf("=") + 1);
+        if (!aliases.has(name) && name !== query && mentions(expr) && !/^\s*[A-Z]\w*\(/.test(expr.trim()) ) aliases.add(name);
+      }
+    }
+    const used = new Set<string>();
+    const sources = [`${query}\\.rows`, ...[...aliases].map((alias) => alias)];
+    for (const [, body] of statements) {
+      for (const head of sources) {
+        for (const match of body.matchAll(new RegExp(`\\b${head}\\.([A-Za-z_][\\w]*)`, "g"))) used.add(match[1]);
+      }
+      for (const match of body.matchAll(/@(?:Filter|Sort)\(\s*([^,]+),\s*"([^"]+)"/g)) {
+        if (mentions(match[1]) || sources.some((head) => new RegExp(`\\b${head}\\b`).test(match[1]))) used.add(match[2]);
+      }
+      for (const match of body.matchAll(/@Each\(\s*([^,]+),\s*"([A-Za-z_]\w*)"/g)) {
+        if (!mentions(match[1])) continue;
+        for (const field of body.matchAll(new RegExp(`\\b${match[2]}\\.([A-Za-z_][\\w]*)`, "g"))) used.add(field[1]);
+      }
+    }
+    used.delete("rows");
+    used.delete("length");
+    for (const field of used) {
+      if (known.has(field)) continue;
+      warnings.push(`"${field}" is not a column of ${columns.address}. Columns: ${columns.headers.join(", ")}.`);
+    }
+  }
+  return warnings;
 }
 
 export { PARK };

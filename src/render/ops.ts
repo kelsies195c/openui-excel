@@ -69,6 +69,8 @@ export interface ChartSeries {
   name: string;
   values: number[];
   formulas?: (string | null)[];
+  /** Number format for the values and the value axis, when the data says what they are. */
+  format?: string;
 }
 
 export interface ChartOp {
@@ -114,10 +116,10 @@ export interface BindingOp {
   options?: { value: string; label: string }[];
 }
 
+/** Width of each grid column in points, sized to what the sheet holds there. */
 export interface ColumnsOp {
   kind: "columns";
-  count: number;
-  width: number;
+  widths: number[];
 }
 
 export interface GridlinesOp {

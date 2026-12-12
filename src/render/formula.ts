@@ -26,6 +26,8 @@ const FUNCS: Record<string, string> = {
   Abs: "ABS",
   Floor: "ROUNDDOWN",
   Ceil: "ROUNDUP",
+  Pow: "POWER",
+  Pmt: "PMT",
 };
 
 /**
@@ -133,6 +135,17 @@ function call(
     const inner = compile(node.args[0], scope, seen);
     if (!inner) return null;
     return { formula: `${excel}(${inner.formula},0)`, live: inner.live };
+  }
+  if (node.name === "Pmt") {
+    // @Pmt is a positive payment. Excel's PMT is negative for a positive principal.
+    if (node.args.length !== 3) return null;
+    const parts = node.args.map((arg) => compile(arg, scope, seen));
+    if (parts.some((part) => !part)) return null;
+    const [rate, periods, principal] = parts as { formula: string; live: boolean }[];
+    return {
+      formula: `PMT(${rate.formula},${periods.formula},-(${principal.formula}))`,
+      live: rate.live || periods.live || principal.live,
+    };
   }
   const args = list(node.args, scope, seen);
   if (!args) return null;

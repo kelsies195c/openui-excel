@@ -4,20 +4,34 @@ import budget from "../../demos/budget.oui?raw";
 import budgetEdit from "../../demos/budget-edit.oui?raw";
 import orders from "../../demos/orders.oui?raw";
 import tour from "../../demos/tour.oui?raw";
+import links from "../../demos/links.oui?raw";
 import stamp from "../generated/conformance.json";
 import { conformanceLabel } from "./conformance";
-import prompt from "../library/system-prompt.txt?raw";
+import freshPrompt from "../library/system-prompt.txt?raw";
+import dataPrompt from "../library/system-prompt-data.txt?raw";
 import { officeHost } from "../office/excel";
-import { describeSelection, nextDashboardSheet, writeOrders } from "../office/workbook";
+import { describeRange, describeSelection, retarget, writeOrders } from "../office/workbook";
+import { createOwnedSheet, ownedSheets, type OwnedSheet } from "../office/registry";
 import type { ExcelHost } from "../office/types";
-import { describeError } from "../office/apply";
+import { describeError, showTop } from "../office/apply";
 import { selectionBrief } from "../runtime/range-shape";
 import { createSession, type FrameInfo, type Session } from "../runtime/session";
 import { replayGap } from "./replay";
-import { followUpPrompt, healRequest, openExternal, programText, streamChat, type ChatMessage } from "./stream";
+import {
+  assistantPrompt,
+  followUpPrompt,
+  friendlyError,
+  healRequest,
+  ModelError,
+  openExternal,
+  programText,
+  splitReply,
+  streamChat,
+  type ChatMessage,
+} from "./stream";
 import "./pane.css";
 
-const DEMOS: Record<string, string> = { saas, sales, budget, orders, tour };
+const DEMOS: Record<string, string> = { saas, sales, budget, orders, tour, links };
 const STORAGE = "openui-excel.settings";
 
 interface Settings {
@@ -28,17 +42,53 @@ interface Settings {
   apiKey: string;
 }
 
+type Mode = "new" | "edit";
+type Tone = "info" | "busy" | "ok" | "warn" | "error";
+
+interface ActiveSheet {
+  id: string;
+  name: string;
+  owned: OwnedSheet | null;
+}
+
+const EXAMPLES: [string, string][] = [
+  ["Loan calculator", "Loan calculator: inputs for loan amount, annual interest rate and years. Show the monthly payment, total interest and total paid, and a chart of the balance by year."],
+  ["Coffee shop inventory", "Inventory for a small coffee shop: 8 items with on-hand quantity, reorder level and unit cost. Flag items below their reorder level, show the stock value, and chart on hand vs reorder level."],
+  ["Reading tracker", "A reading tracker for one book with buttons to add 10 pages, add 50 pages and start over, plus pages read, pages left and progress."],
+  ["Dashboard of my selection", "Make a dashboard of my selection: totals, a breakdown by category with a chart, and a filter."],
+];
+
 const app = document.getElementById("app");
-let session: Session | null = null;
-let sessionKey = "";
+/** One session per owned sheet. A replaced or deleted sheet's session is disposed. */
+const sessions = new Map<string, Session>();
 let busy = false;
 let frames: FrameInfo[] = [];
+let mode: Mode = "new";
+let active: ActiveSheet | null = null;
 
 /** Timings of the last run, for anyone looking at the pane from devtools. */
 declare global {
   interface Window {
-    openuiRun?: { demo: string; ms: number; frames: FrameInfo[]; error?: string; changed?: string[]; errors?: string[] };
+    openuiRun?: {
+      demo: string;
+      ms: number;
+      frames: FrameInfo[];
+      error?: string;
+      changed?: string[];
+      errors?: string[];
+      warnings?: string[];
+      sheet?: string;
+      reply?: string;
+    };
+    openuiSessions?: () => { id: string; handlers: number; program: number }[];
   }
+}
+
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> = {}, ...children: (Node | string)[]): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag);
+  Object.assign(node, props);
+  node.append(...children);
+  return node;
 }
 
 function boot(): void {
@@ -46,131 +96,120 @@ function boot(): void {
   app.innerHTML = "";
   const settings = loadSettings();
 
-  const header = document.createElement("header");
-  const title = document.createElement("h1");
-  title.textContent = "OpenUI";
-  const lead = document.createElement("p");
-  lead.textContent = "The sheet is the interface. Play a demo, or describe one.";
-  header.append(title, lead);
+  const header = el("header", {}, el("h1", { textContent: "OpenUI" }), el("p", { textContent: "The sheet is the interface. Describe one, or play a demo." }));
 
-  const demos = document.createElement("div");
-  demos.className = "demos";
+  const tabs = el("nav", { className: "tabs" });
+  for (const [id, label] of [["create", "Create"], ["program", "Program"]] as const) {
+    const tab = el("button", { type: "button", className: "tab", textContent: label });
+    tab.dataset.tab = id;
+    tab.setAttribute("role", "tab");
+    tab.addEventListener("click", () => showTab(id));
+    tabs.append(tab);
+  }
+
+  const status = el("div", { id: "status" });
+  status.setAttribute("role", "status");
+  const reply = el("div", { id: "reply", hidden: true });
+
+  // Create tab
+  const target = el("div", { className: "target" });
+  const seg = el("div", { className: "seg" });
+  const modeNew = el("button", { type: "button", id: "mode-new", textContent: "New sheet" });
+  const modeEdit = el("button", { type: "button", id: "mode-edit", textContent: "Edit this sheet" });
+  modeNew.addEventListener("click", () => setMode("new"));
+  modeEdit.addEventListener("click", () => setMode("edit"));
+  seg.append(modeNew, modeEdit);
+  target.append(seg, el("p", { id: "target-note" }));
+
+  const box = el("textarea", { id: "prompt", placeholder: "A loan calculator with amount, rate and years." });
+  const ask = el("label", { textContent: "What should the sheet show?" }, box);
+  const chips = el("div", { className: "chips" });
+  for (const [label, text] of EXAMPLES) {
+    const chip = el("button", { type: "button", className: "chip", textContent: label });
+    chip.addEventListener("click", () => {
+      box.value = text;
+      if (mode === "edit") setMode("new");
+      box.focus();
+    });
+    chips.append(chip);
+  }
+  const draw = el("button", { type: "button", className: "draw", textContent: "Draw on the sheet" });
+  draw.addEventListener("click", () => void askModel(box.value));
+
+  const demos = el("div", { className: "demos" });
   for (const [id, label] of [
     ["saas", "SaaS metrics"],
     ["sales", "Sales"],
     ["budget", "Budget"],
     ["orders", "Your data"],
     ["tour", "Spec tour"],
+    ["links", "Links & ask"],
   ] as const) {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.textContent = label;
-    button.addEventListener("click", () => void (id === "orders" ? playOrders() : play(id)));
+    const button = el("button", { type: "button", textContent: label });
+    button.dataset.demo = id;
+    button.addEventListener("click", () => void play(id));
     demos.append(button);
   }
-  const edit = document.createElement("button");
-  edit.type = "button";
-  edit.textContent = "Edit";
+  const edit = el("button", { type: "button", textContent: "Budget edit" });
+  edit.dataset.demo = "edit";
+  edit.title = "Apply a recorded follow-up to the Budget sheet, without the model";
   edit.addEventListener("click", () => void playEdit());
   demos.append(edit);
 
-  const ask = document.createElement("label");
-  ask.textContent = "What should the sheet show?";
-  const box = document.createElement("textarea");
-  box.placeholder = "A runway planner with headcount, spend, and cash.";
-  ask.append(box);
-
-  const draw = document.createElement("button");
-  draw.type = "button";
-  draw.className = "draw";
-  draw.textContent = "Draw on the sheet";
-  draw.addEventListener("click", () => void askModel(box.value));
-
-  const fresh = document.createElement("button");
-  fresh.type = "button";
-  fresh.id = "fresh";
-  fresh.className = "secondary";
-  fresh.textContent = "Start over";
-  fresh.title = "Forget the current program so the next prompt draws a new sheet instead of editing this one";
-  fresh.addEventListener("click", () => {
-    session = null;
-    sessionKey = "";
-    writeStream("");
-    setStatus("Next prompt draws a new sheet.");
-  });
-  const row = document.createElement("div");
-  row.className = "row";
-  row.append(draw, fresh);
-
-  const details = document.createElement("details");
-  const summary = document.createElement("summary");
-  summary.textContent = "Custom endpoint";
-  const fields = document.createElement("div");
-  fields.className = "settings";
-  const custom = document.createElement("label");
-  custom.className = "check";
-  const useOwn = document.createElement("input");
-  useOwn.type = "checkbox";
-  useOwn.checked = settings.custom;
-  custom.append(useOwn, document.createTextNode(" Use my own model"));
+  const fields = el("div", { className: "settings" });
+  const useOwn = el("input", { type: "checkbox", checked: settings.custom });
+  const custom = el("label", { className: "check" }, useOwn, " Use my own model");
   const baseUrl = field("Base URL", settings.baseUrl, "text");
   const model = field("Model", settings.model, "text");
   const apiKey = field("API key", settings.apiKey, "password");
   fields.append(custom, baseUrl.label, model.label, apiKey.label);
-  details.append(summary, fields);
+  const details = el("details", {}, el("summary", { textContent: "Custom endpoint" }), fields);
   const persist = () => {
-    saveSettings({
-      custom: useOwn.checked,
-      baseUrl: baseUrl.input.value,
-      model: model.input.value,
-      apiKey: apiKey.input.value,
-    });
+    saveSettings({ custom: useOwn.checked, baseUrl: baseUrl.input.value, model: model.input.value, apiKey: apiKey.input.value });
   };
   for (const input of [useOwn, baseUrl.input, model.input, apiKey.input]) input.addEventListener("change", persist);
 
-  const status = document.createElement("p");
-  status.id = "status";
-  status.setAttribute("role", "status");
+  const create = el(
+    "section",
+    { id: "tab-create", className: "panel" },
+    target,
+    ask,
+    chips,
+    draw,
+    el("p", { className: "caption", textContent: "Demos (no model needed)" }),
+    demos,
+    details,
+  );
 
-  const stream = document.createElement("pre");
-  stream.id = "stream";
+  // Program tab
+  const stream = el("pre", { id: "stream" });
   stream.setAttribute("aria-label", "OpenUI program");
-  const program = document.createElement("details");
-  program.open = true;
-  const programSummary = document.createElement("summary");
-  programSummary.textContent = "Program";
-  program.append(programSummary, stream);
+  const program = el("section", { id: "tab-program", className: "panel", hidden: true }, stream);
 
-  const footer = document.createElement("footer");
-  footer.textContent = conformanceLabel(stamp);
+  const footer = el("footer", { textContent: conformanceLabel(stamp) });
+  app.append(header, tabs, status, reply, create, program, footer);
+  showTab("create");
+  renderTarget();
+  setStatus("Pick an example or a demo. Every drawing goes on its own new sheet.", "info");
+}
 
-  const caption = (text: string) => {
-    const p = document.createElement("p");
-    p.className = "caption";
-    p.textContent = text;
-    return p;
-  };
-  app.append(header, caption("Demos"), demos, caption("Ask the model"), ask, row, status, program, details, footer);
+function showTab(id: "create" | "program"): void {
+  document.getElementById("tab-create")!.hidden = id !== "create";
+  document.getElementById("tab-program")!.hidden = id !== "program";
+  document.querySelectorAll<HTMLButtonElement>(".tab").forEach((tab) => {
+    const on = tab.dataset.tab === id;
+    tab.classList.toggle("active", on);
+    tab.setAttribute("aria-selected", String(on));
+  });
 }
 
 function field(name: string, value: string, type: string): { label: HTMLLabelElement; input: HTMLInputElement } {
-  const label = document.createElement("label");
-  label.textContent = name;
-  const input = document.createElement("input");
-  input.type = type;
-  input.value = value;
-  input.autocomplete = type === "password" ? "off" : "on";
-  label.append(input);
-  return { label, input };
+  const input = el("input", { type, value, autocomplete: type === "password" ? "off" : "on" });
+  return { label: el("label", { textContent: name }, input), input };
 }
 
 function loadSettings(): Settings {
-  const fallback: Settings = {
-    custom: false,
-    baseUrl: "https://api.openai.com/v1",
-    model: "gpt-4o-mini",
-    apiKey: "",
-  };
+  const fallback: Settings = { custom: false, baseUrl: "https://api.openai.com/v1", model: "gpt-4o-mini", apiKey: "" };
   try {
     const raw = localStorage.getItem(STORAGE);
     if (!raw) return fallback;
@@ -190,30 +229,67 @@ function saveSettings(settings: Settings): void {
   localStorage.setItem(STORAGE, JSON.stringify(settings));
 }
 
-function setStatus(message: string, failed = false): void {
+function setStatus(message: string, tone: Tone = "info", title = ""): void {
   const status = document.getElementById("status");
   if (!status) return;
-  status.textContent = message;
-  status.classList.toggle("error", failed);
+  status.className = tone;
+  status.replaceChildren();
+  if (title) status.append(el("strong", { textContent: title }), " ");
+  status.append(message);
 }
 
-function status0(): string {
-  return `On the sheet, ${frames.length} frames.`;
+function showError(error: unknown, context = ""): void {
+  if (error instanceof ModelError) {
+    const friendly = friendlyError(error);
+    setStatus(friendly.detail, "error", friendly.title);
+    return;
+  }
+  setStatus(describeError(error), "error", context || "Something went wrong.");
+}
+
+function showReply(question: string, answer: string, pending = false): void {
+  const reply = document.getElementById("reply");
+  if (!reply) return;
+  reply.hidden = false;
+  reply.classList.toggle("pending", pending);
+  reply.replaceChildren(
+    el("p", { className: "q", textContent: question }),
+    el("p", { className: "a", textContent: answer || (pending ? "Thinking…" : "") }),
+  );
 }
 
 function setBusy(value: boolean): void {
   busy = value;
   if (!app) return;
-  app.querySelectorAll("button").forEach((button) => {
+  app.querySelectorAll<HTMLButtonElement>("button:not(.tab)").forEach((button) => {
     button.disabled = value;
   });
+  if (!value) renderTarget();
 }
 
-function sheetStatus(live: Session, seconds: string, hint: string): string {
-  const problems = live.errors().filter((error) => error.severity !== "warning");
-  const detail = problems.map((error) => error.message || error.statementId || "error").join("; ");
-  const base = `On the sheet in ${seconds} s, ${frames.length} frames.`;
-  return detail ? `${base} ${detail}` : `${base} ${hint}`;
+function setMode(next: Mode): void {
+  mode = next;
+  renderTarget();
+}
+
+/** Show where the next prompt goes: a new sheet, or the active owned sheet in place. */
+function renderTarget(): void {
+  const editable = !!active?.owned && active.owned.kind === "ui" && (sessions.has(active.id) || !!active.owned.program);
+  if (!editable && mode === "edit") mode = "new";
+  const modeNew = document.getElementById("mode-new") as HTMLButtonElement | null;
+  const modeEdit = document.getElementById("mode-edit") as HTMLButtonElement | null;
+  const note = document.getElementById("target-note");
+  if (!modeNew || !modeEdit || !note) return;
+  modeNew.classList.toggle("on", mode === "new");
+  modeEdit.classList.toggle("on", mode === "edit");
+  modeEdit.disabled = busy || !editable;
+  modeNew.disabled = busy;
+  modeEdit.textContent = editable && active ? `Edit “${active.name}”` : "Edit this sheet";
+  modeEdit.title = editable ? "The next prompt changes this sheet in place" : "Open a sheet OpenUI drew to edit it";
+  note.textContent =
+    mode === "edit" && active
+      ? `The next prompt edits “${active.name}” in place. Only the statements it changes are redrawn.`
+      : "The next prompt draws a new OpenUI sheet. Select a range first to build on your own data. Your sheets are never written.";
 }
 
 function writeStream(text: string, changed: string[] = []): void {
@@ -225,14 +301,11 @@ function writeStream(text: string, changed: string[] = []): void {
     if (last) marked.add(last);
   }
   stream.replaceChildren();
-  let active = false;
+  let on = false;
   for (const line of text.split("\n")) {
     const match = /^(\$?[A-Za-z_][\w]*)\s*=/.exec(line);
-    if (match) active = marked.has(match[1]);
-    const span = document.createElement("span");
-    if (active) span.className = "changed";
-    span.textContent = `${line}\n`;
-    stream.append(span);
+    if (match) on = marked.has(match[1]);
+    stream.append(el("span", { className: on ? "changed" : "", textContent: `${line}\n` }));
   }
   stream.scrollTop = stream.scrollHeight;
 }
@@ -242,114 +315,167 @@ function excelHost(): ExcelHost | null {
   return officeHost();
 }
 
-function openSession(sheetName?: string): Session | null {
-  const host = excelHost();
-  if (!host) return null;
-  const key = sheetName ?? "";
-  if (session && sessionKey === key) return session;
-  sessionKey = key;
-  session = createSession(host, {
-    sheetName,
+/** The session for an owned sheet. An older session for that sheet is disposed first. */
+function openSession(host: ExcelHost, id: string): Session {
+  const old = sessions.get(id);
+  if (old) void old.dispose();
+  const live = createSession(host, {
+    sheetId: id,
     intervalMs: 250,
     onFrame(info) {
       frames.push(info);
     },
     onError(message) {
-      setStatus(`Excel refused a frame: ${message}. Redrawing.`, true);
+      setStatus(message, "error", "Excel refused a change.");
+    },
+    onRecovered(message) {
+      setStatus(`Excel refused one change (${message}), so the sheet was drawn again from the start.`, "warn");
     },
     onAction(event) {
-      if (event.type === "open_url" && event.params.url) openExternal(String(event.params.url));
-      else if (event.type === "continue_conversation" && event.humanFriendlyMessage) void askModel(event.humanFriendlyMessage);
-      else if (event.humanFriendlyMessage) setStatus(event.humanFriendlyMessage);
+      if (event.type === "open_url" && event.params.url) {
+        openExternal(String(event.params.url));
+        setStatus(`Opened ${String(event.params.url)}`, "ok");
+      } else if (event.type === "continue_conversation") {
+        const message = event.humanFriendlyMessage || "Tell me about this sheet.";
+        void askAssistant(message, id, event.formState ?? {});
+      } else if (event.humanFriendlyMessage) setStatus(event.humanFriendlyMessage, "info");
     },
   });
-  return session;
+  sessions.set(id, live);
+  return live;
 }
 
-async function play(name: string): Promise<void> {
-  if (busy) return;
-  const chunks = JSON.parse(DEMOS[name] ?? "[]") as string[];
-  setBusy(true);
-  writeStream("");
-  const live = openSession();
-  const started = Date.now();
-  frames = [];
+async function dropSession(id: string): Promise<void> {
+  const live = sessions.get(id);
+  sessions.delete(id);
+  await live?.dispose();
+}
+
+async function refreshActive(): Promise<void> {
+  const host = excelHost();
+  if (!host) return;
   try {
-    if (!live) {
-      writeStream(chunks.join(""));
-      setStatus("Open this add-in in Excel to draw on the sheet.");
-      return;
+    const sheet = await host.run(async (context) => {
+      const current = context.workbook.worksheets.getActiveWorksheet();
+      current.load("id,name");
+      await context.sync();
+      return { id: current.id, name: current.name };
+    });
+    const registry = await ownedSheets(host);
+    active = { ...sheet, owned: registry.find((entry) => entry.id === sheet.id) ?? null };
+    for (const id of [...sessions.keys()]) {
+      // A session whose sheet is gone has nothing to listen to.
+      if (!registry.some((entry) => entry.id === id)) await dropSession(id);
     }
-    setStatus("Clearing the last render.");
-    await live.begin();
-    setStatus("Streaming onto the sheet.");
-    let shown = "";
-    for (let index = 0; index < chunks.length; index++) {
-      shown += chunks[index];
-      writeStream(shown);
-      const last = index === chunks.length - 1;
-      if (last) {
-        setStatus("Finishing the sheet.");
-        await live.push(chunks[index], true);
-      } else {
-        // Frames are throttled inside the session; the stream does not wait for Excel.
-        void live.push(chunks[index], false);
-        await new Promise((resolve) => setTimeout(resolve, replayGap(chunks.length)));
-      }
-    }
+  } catch {
+    active = null;
+  }
+  renderTarget();
+}
+
+/** A reloaded pane has no session for a sheet it drew earlier. Draw it again from the saved program. */
+async function reconnect(): Promise<void> {
+  const host = excelHost();
+  if (!host || busy || !active?.owned || active.owned.kind !== "ui" || !active.owned.program) return;
+  if (sessions.has(active.id)) return;
+  const sheet = active;
+  setBusy(true);
+  try {
+    setStatus(`Reconnecting “${sheet.name}” so its buttons and inputs work again.`, "busy");
+    const live = openSession(host, sheet.id);
+    await live.restore(sheet.owned!.program);
     await live.idle();
-    const seconds = ((Date.now() - started) / 1000).toFixed(1);
-    setStatus(sheetStatus(live, seconds, "Edit an input or pick from a dropdown."));
-    window.openuiRun = { demo: name, ms: Date.now() - started, frames };
+    writeStream(live.program());
+    setStatus(`“${sheet.name}” is live again.`, "ok");
   } catch (error) {
-    const message = describeError(error);
-    window.openuiRun = { demo: name, ms: Date.now() - started, frames, error: message };
-    setStatus(`Excel error: ${message}`, true);
+    showError(error);
   } finally {
     setBusy(false);
   }
 }
 
-async function playOrders(): Promise<void> {
+/** Stream recorded chunks onto a session at about model speed. */
+async function streamChunks(live: Session, chunks: string[]): Promise<void> {
+  let shown = "";
+  for (let index = 0; index < chunks.length; index++) {
+    shown += chunks[index];
+    writeStream(shown);
+    const last = index === chunks.length - 1;
+    if (last) {
+      await live.push(chunks[index], true);
+    } else {
+      // Frames are throttled inside the session; the stream does not wait for Excel.
+      void live.push(chunks[index], false);
+      await new Promise((resolve) => setTimeout(resolve, replayGap(chunks.length)));
+    }
+  }
+}
+
+/** After a draw: settle, scroll to A1, and say what happened, including any problems. */
+async function finish(host: ExcelHost, live: Session, started: number, demo: string, hint: string, changed?: string[]): Promise<void> {
+  await live.idle();
+  const target = live.target();
+  if (target) await showTop(host, target.id).catch(() => undefined);
+  const seconds = ((Date.now() - started) / 1000).toFixed(1);
+  const problems = live.errors().filter((error) => error.severity !== "warning");
+  const warnings = live.warnings();
+  const where = target ? `“${target.name}”` : "the sheet";
+  const what = changed ? (changed.length ? `Changed ${changed.join(", ")} on ${where}` : `No statements changed on ${where}`) : `Drew ${where}`;
+  if (problems.length) {
+    const detail = problems.map((error) => `${error.statementId ? `${error.statementId}: ` : ""}${error.message ?? "error"}`).join("; ");
+    setStatus(`${what} in ${seconds} s, but some statements could not be drawn: ${detail}`, "warn");
+  } else if (warnings.length) {
+    setStatus(`${what} in ${seconds} s. ${warnings.join(" ")}`, "warn", "Check the data fields.");
+  } else {
+    setStatus(`${what} in ${seconds} s. ${hint}`, "ok");
+  }
+  window.openuiRun = {
+    demo,
+    ms: Date.now() - started,
+    frames,
+    changed,
+    sheet: target?.name,
+    errors: problems.map((error) => `${error.statementId ?? ""} ${error.message ?? ""}`),
+    warnings,
+  };
+  await refreshActive();
+}
+
+async function play(name: string): Promise<void> {
   if (busy) return;
   const host = excelHost();
+  let chunks = JSON.parse(DEMOS[name] ?? "[]") as string[];
   if (!host) {
-    setStatus("Open this add-in in Excel to draw on the sheet.");
+    writeStream(chunks.join(""));
+    showTab("program");
+    setStatus("Open this add-in in Excel to draw on the sheet.", "warn");
     return;
   }
   setBusy(true);
+  showTab("program");
   writeStream("");
   const started = Date.now();
   frames = [];
   try {
-    setStatus("Writing sample orders to Data.");
-    await writeOrders(host);
-    const live = openSession(await nextDashboardSheet(host));
-    if (!live) return;
-    const chunks = JSON.parse(orders) as string[];
-    setStatus("Streaming onto the sheet.");
-    await live.begin();
-    let shown = "";
-    for (let index = 0; index < chunks.length; index++) {
-      shown += chunks[index];
-      writeStream(shown);
-      const last = index === chunks.length - 1;
-      if (last) {
-        setStatus("Finishing the sheet.");
-        await live.push(chunks[index], true);
-      } else {
-        void live.push(chunks[index], false);
-        await new Promise((resolve) => setTimeout(resolve, replayGap(chunks.length)));
-      }
+    if (name === "orders") {
+      setStatus("Writing sample orders to a Data sheet.", "busy");
+      chunks = retarget(chunks, await writeOrders(host));
     }
-    await live.idle();
-    const seconds = ((Date.now() - started) / 1000).toFixed(1);
-    setStatus(`On the sheet in ${seconds} s, ${frames.length} frames. Edit a revenue cell on Data.`);
-    window.openuiRun = { demo: "orders", ms: Date.now() - started, frames };
+    setStatus("Making a new sheet.", "busy");
+    const sheet = await createOwnedSheet(host);
+    const live = openSession(host, sheet.id);
+    setStatus(`Streaming onto “${sheet.name}”.`, "busy");
+    await live.begin();
+    await streamChunks(live, chunks);
+    const hints: Record<string, string> = {
+      orders: "Edit a revenue cell on the Data sheet and the dashboard follows.",
+      links: "Click a button cell. “What should I do next?” asks the model.",
+      tour: "One statement is broken on purpose; the rest still renders.",
+    };
+    await finish(host, live, started, name, hints[name] ?? "Edit an input or pick from a dropdown.");
   } catch (error) {
-    const message = describeError(error);
-    window.openuiRun = { demo: "orders", ms: Date.now() - started, frames, error: message };
-    setStatus(`Excel error: ${message}`, true);
+    window.openuiRun = { demo: name, ms: Date.now() - started, frames, error: describeError(error) };
+    showError(error);
   } finally {
     setBusy(false);
   }
@@ -358,118 +484,30 @@ async function playOrders(): Promise<void> {
 /** Apply the recorded Budget edit without calling the model. Plays Budget first when that sheet is not up. */
 async function playEdit(): Promise<void> {
   if (busy) return;
-  if (!excelHost()) {
-    setStatus("Open this add-in in Excel to draw on the sheet.");
+  const host = excelHost();
+  if (!host) {
+    setStatus("Open this add-in in Excel to draw on the sheet.", "warn");
     return;
   }
-  if (!session?.program().includes('Sheet("Budget planner"')) await play("budget");
-  const live = session;
-  if (!live?.program().includes('Sheet("Budget planner"')) return;
+  const isBudget = (id?: string) => !!id && !!sessions.get(id)?.program().includes('Sheet("Budget planner"');
+  if (!isBudget(active?.id)) {
+    await play("budget");
+    await refreshActive();
+  }
+  const id = active?.id;
+  const live = id ? sessions.get(id) : undefined;
+  if (!live || !isBudget(id)) return;
   setBusy(true);
+  showTab("program");
   frames = [];
   const started = Date.now();
   try {
     const changed = await live.applyPatch(budgetEdit);
     writeStream(live.program(), changed);
-    const seconds = ((Date.now() - started) / 1000).toFixed(1);
-    setStatus(changed.length ? `Changed ${changed.join(", ")} in ${seconds} s.` : `No statements changed (${seconds} s).`);
-    window.openuiRun = { demo: "edit", ms: Date.now() - started, frames, changed };
+    await finish(host, live, started, "edit", "Try the new Add one and Save buttons.", changed);
   } catch (error) {
-    const message = describeError(error);
-    window.openuiRun = { demo: "edit", ms: Date.now() - started, frames, error: message };
-    setStatus(`Excel error: ${message}`, true);
-  } finally {
-    setBusy(false);
-  }
-}
-
-async function askModel(text: string): Promise<void> {
-  if (busy) return;
-  const request = text.trim();
-  if (!request) {
-    setStatus("Describe the sheet first.");
-    return;
-  }
-  const settings = loadSettings();
-  if (settings.custom && !settings.apiKey) {
-    setStatus("Add an API key under Custom endpoint, or leave that option off.");
-    return;
-  }
-  const host = excelHost();
-  if (!host) {
-    setStatus("Open this add-in in Excel to draw on the sheet.");
-    return;
-  }
-  setBusy(true);
-  writeStream("");
-  let note = "";
-  let live: Session | null;
-  try {
-    const brief = await describeSelection(host);
-    if (brief) {
-      note = selectionBrief(brief);
-      live = openSession(await nextDashboardSheet(host));
-    } else if (session?.program().trim()) {
-      live = session;
-    } else {
-      live = openSession();
-    }
-  } catch (error) {
-    setStatus(describeError(error), true);
-    setBusy(false);
-    return;
-  }
-  if (!live) {
-    setBusy(false);
-    return;
-  }
-  const followUp = !note && live.program().trim().length > 0;
-  const messages: ChatMessage[] = [
-    { role: "system", content: prompt },
-    { role: "user", content: followUp ? followUpPrompt(request, live.program()) : note ? `${request}\n\n${note}` : request },
-  ];
-  const started = Date.now();
-  frames = [];
-  try {
-    if (followUp) {
-      setStatus("Editing the sheet.");
-      const patch = await collectText(chatInput(settings, messages));
-      const changed = await live.applyPatch(patch);
-      await live.idle();
-      writeStream(live.program(), changed);
-      const seconds = ((Date.now() - started) / 1000).toFixed(1);
-      setStatus(changed.length ? `Changed ${changed.join(", ")} in ${seconds} s.` : `No statements changed (${seconds} s).`);
-      window.openuiRun = { demo: "model", ms: Date.now() - started, frames, changed };
-      return;
-    }
-    setStatus("Streaming onto the sheet.");
-    await live.begin();
-    const program = await feedProgram(live, chatInput(settings, messages));
-    const follow = healRequest(live.errors());
-    if (follow) {
-      setStatus("Fixing the program.");
-      let patchRaw = "";
-      const patch = await streamChat(
-        chatInput(settings, [...messages, { role: "assistant", content: program }, { role: "user", content: follow }]),
-        (delta) => {
-          patchRaw += delta;
-          writeStream(`${program}\n${programText(patchRaw, false)}`);
-        },
-      );
-      const cleaned = programText(patch || patchRaw, true);
-      const changed = await live.applyPatch(cleaned);
-      writeStream(live.program(), changed);
-    }
-    await live.idle();
-    const seconds = ((Date.now() - started) / 1000).toFixed(1);
-    setStatus(`On the sheet in ${seconds} s, ${frames.length} frames.`);
-    const issues = live.errors().map((error) => `${error.severity ?? "error"}: ${error.statementId ?? ""} ${error.message ?? ""}`);
-    window.openuiRun = { demo: "model", ms: Date.now() - started, frames, errors: issues };
-    if (issues.some((issue) => !issue.startsWith("warning"))) setStatus(`${status0()} Some statements have errors: ${issues.join("; ")}`);
-  } catch (error) {
-    const message = describeError(error);
-    window.openuiRun = { demo: "model", ms: Date.now() - started, frames, error: message };
-    setStatus(message, true);
+    window.openuiRun = { demo: "edit", ms: Date.now() - started, frames, error: describeError(error) };
+    showError(error);
   } finally {
     setBusy(false);
   }
@@ -482,6 +520,177 @@ function chatInput(settings: Settings, messages: ChatMessage[]) {
   return { url, apiKey: settings.apiKey, model: settings.model, messages };
 }
 
+/** The data briefs for every range a program reads, so an edit knows the columns and categories. */
+async function dataBriefs(host: ExcelHost, program: string): Promise<string[]> {
+  const addresses = [...program.matchAll(/Query\(\s*"read_range"\s*,\s*\{\s*address:\s*"([^"]+)"/g)].map((match) => match[1]);
+  const briefs: string[] = [];
+  for (const address of [...new Set(addresses)]) {
+    const brief = await describeRange(host, address).catch(() => null);
+    if (brief) briefs.push(`The program reads ${address}.\n${selectionBrief(brief)}`);
+  }
+  return briefs;
+}
+
+function systemFor(program: string): string {
+  return /"read_range"/.test(program) ? dataPrompt : freshPrompt;
+}
+
+async function askModel(text: string): Promise<void> {
+  if (busy) return;
+  const request = text.trim();
+  if (!request) {
+    setStatus("Describe the sheet first, or pick an example.", "warn");
+    return;
+  }
+  const settings = loadSettings();
+  if (settings.custom && !settings.apiKey) {
+    setStatus("Add an API key under Custom endpoint, or leave that option off.", "warn");
+    return;
+  }
+  const host = excelHost();
+  if (!host) {
+    setStatus("Open this add-in in Excel to draw on the sheet.", "warn");
+    return;
+  }
+  setBusy(true);
+  frames = [];
+  const started = Date.now();
+  try {
+    await refreshActive();
+    const brief = await describeSelection(host);
+    const editing = !brief && mode === "edit" && !!active?.owned && active.owned.kind === "ui";
+    if (editing) await editSheet(host, settings, request, started);
+    else await drawNew(host, settings, request, brief ? selectionBrief(brief) : "", started);
+  } catch (error) {
+    window.openuiRun = { demo: "model", ms: Date.now() - started, frames, error: describeError(error) };
+    showError(error, "The sheet could not be drawn.");
+  } finally {
+    setBusy(false);
+  }
+}
+
+/** A new sheet. It is made only once the model has sent the first piece of a program. */
+async function drawNew(host: ExcelHost, settings: Settings, request: string, note: string, started: number): Promise<void> {
+  const messages: ChatMessage[] = [
+    { role: "system", content: note ? dataPrompt : freshPrompt },
+    { role: "user", content: note ? `${request}\n\n${note}` : request },
+  ];
+  showTab("program");
+  writeStream("");
+  setStatus(note ? "Asking the model to build on your selection." : "Asking the model.", "busy");
+  let live: Session | null = null;
+  const ready = async (): Promise<Session> => {
+    if (live) return live;
+    const sheet = await createOwnedSheet(host);
+    const session = openSession(host, sheet.id);
+    live = session;
+    setStatus(`Streaming onto “${sheet.name}”.`, "busy");
+    await session.begin();
+    return session;
+  };
+  const program = await feedProgram(ready, chatInput(settings, messages));
+  const drawn = live as Session | null;
+  if (!drawn) {
+    setStatus("The model answered without a program. Try saying what the sheet should show.", "warn", "Nothing was drawn.");
+    return;
+  }
+  await heal(drawn, settings, messages, program);
+  await finish(host, drawn, started, "model", note ? "Edit the source cells and the dashboard follows." : "Edit an input, or switch to Edit to change it.");
+}
+
+/** A follow-up on the active owned sheet. The sheet changes only after the whole patch arrives. */
+async function editSheet(host: ExcelHost, settings: Settings, request: string, started: number): Promise<void> {
+  const sheet = active!;
+  let live = sessions.get(sheet.id);
+  if (!live || !live.program().trim()) {
+    const saved = sheet.owned?.program ?? "";
+    if (!saved.trim()) throw new Error(`“${sheet.name}” has no saved program. Switch to New sheet.`);
+    live = openSession(host, sheet.id);
+    setStatus(`Reconnecting “${sheet.name}”.`, "busy");
+    await live.restore(saved);
+  }
+  const program = live.program();
+  const messages: ChatMessage[] = [
+    { role: "system", content: systemFor(program) },
+    { role: "user", content: followUpPrompt(request, program, await dataBriefs(host, program)) },
+  ];
+  showTab("program");
+  setStatus(`Asking the model to edit “${sheet.name}”.`, "busy");
+  const patch = await collectText(chatInput(settings, messages));
+  if (!patch.trim()) {
+    setStatus("The model sent no change.", "warn");
+    return;
+  }
+  const changed = await live.applyPatch(patch);
+  writeStream(live.program(), changed);
+  const healed = await heal(live, settings, messages, patch);
+  await finish(host, live, started, "model", "Switch to New sheet for an unrelated prompt.", [...new Set([...changed, ...healed])]);
+}
+
+/** One repair turn when the parser reports errors, on a first draw and on an edit alike. */
+async function heal(live: Session, settings: Settings, messages: ChatMessage[], sent: string): Promise<string[]> {
+  const follow = healRequest(live.errors());
+  if (!follow) return [];
+  setStatus("Fixing the program.", "busy");
+  let raw = "";
+  const before = live.program();
+  await streamChat(
+    chatInput(settings, [...messages, { role: "assistant", content: sent }, { role: "user", content: follow }]),
+    (delta) => {
+      raw += delta;
+      writeStream(`${before}\n${programText(raw, false)}`);
+    },
+  );
+  const changed = await live.applyPatch(programText(raw, true));
+  writeStream(live.program(), changed);
+  return changed;
+}
+
+/** A sheet button's @ToAssistant: the answer goes in the pane, and a patch, if any, onto that sheet. */
+async function askAssistant(message: string, id: string, state: Record<string, unknown>): Promise<void> {
+  const host = excelHost();
+  const live = sessions.get(id);
+  if (!host || !live) return;
+  if (busy) {
+    setStatus("Still drawing. Click the button again when the sheet is done.", "warn");
+    return;
+  }
+  const settings = loadSettings();
+  setBusy(true);
+  const started = Date.now();
+  frames = [];
+  showReply(message, "", true);
+  try {
+    const program = live.program();
+    const messages: ChatMessage[] = [
+      { role: "system", content: systemFor(program) },
+      { role: "user", content: assistantPrompt(message, program, state, await dataBriefs(host, program)) },
+    ];
+    setStatus("Asking the model.", "busy");
+    let raw = "";
+    await streamChat(chatInput(settings, messages), (delta) => {
+      raw += delta;
+      showReply(message, splitReply(raw).text, true);
+    });
+    const { text, patch } = splitReply(raw);
+    showReply(message, text || "(The model changed the sheet without a comment.)");
+    let changed: string[] = [];
+    if (patch) {
+      changed = await live.applyPatch(patch);
+      writeStream(live.program(), changed);
+    }
+    const seconds = ((Date.now() - started) / 1000).toFixed(1);
+    setStatus(changed.length ? `Answered and changed ${changed.join(", ")} in ${seconds} s.` : `Answered in ${seconds} s.`, "ok");
+    window.openuiRun = { demo: "assistant", ms: Date.now() - started, frames, changed, reply: text };
+  } catch (error) {
+    showReply(message, "No answer.");
+    window.openuiRun = { demo: "assistant", ms: Date.now() - started, frames, error: describeError(error) };
+    showError(error);
+  } finally {
+    setBusy(false);
+  }
+}
+
 /** Collect a patch. It is applied once, so unchanged objects are not redrawn statement by statement. */
 async function collectText(input: ReturnType<typeof chatInput>): Promise<string> {
   let raw = "";
@@ -492,16 +701,21 @@ async function collectText(input: ReturnType<typeof chatInput>): Promise<string>
   return programText(raw, true);
 }
 
-/** One statement at a time, even when the model sends the program in a burst. */
-const STATEMENT_MS = 450;
+/** Pace between statements, so a burst from the model still builds up visibly. A 17-line program takes about 2 s. */
+const STATEMENT_MS = 120;
 
-/** Push cleaned Lang as it arrives. Fences and an unfinished think block never reach the sheet. */
-async function feedProgram(live: Session, input: ReturnType<typeof chatInput>): Promise<string> {
+/**
+ * Push cleaned Lang as it arrives. Fences and an unfinished think block never reach the sheet.
+ * `ready` makes the session when the first statement arrives, so a failed request draws nothing.
+ */
+async function feedProgram(ready: () => Promise<Session>, input: ReturnType<typeof chatInput>): Promise<string> {
   let raw = "";
   let sent = "";
   let pending = "";
   let last = 0;
   const release = async (piece: string, isLast: boolean) => {
+    if (!piece.trim() && !isLast) return;
+    const live = await ready();
     const wait = last ? STATEMENT_MS - (Date.now() - last) : 0;
     if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
     last = Date.now();
@@ -524,7 +738,7 @@ async function feedProgram(live: Session, input: ReturnType<typeof chatInput>): 
       }
       await release(line, false);
     }
-    if (done) await release(pending, true);
+    if (done && sent.trim()) await release(pending, true);
   };
   await streamChat(input, async (delta) => {
     raw += delta;
@@ -534,4 +748,35 @@ async function feedProgram(live: Session, input: ReturnType<typeof chatInput>): 
   return sent;
 }
 
+/** Office events: which sheet is active, and which owned sheets were deleted. */
+function listen(): void {
+  const host = excelHost();
+  if (!host) return;
+  window.openuiSessions = () =>
+    [...sessions].map(([id, live]) => ({ id, handlers: live.handlerCount(), program: live.program().length }));
+  void Excel.run(async (context) => {
+    const sheets = context.workbook.worksheets;
+    sheets.onActivated.add(async () => {
+      await refreshActive();
+      await reconnect();
+    });
+    sheets.onDeleted.add(async (event) => {
+      await dropSession(event.worksheetId);
+      await refreshActive();
+    });
+    await context.sync();
+  })
+    .then(refreshActive)
+    .then(reconnect)
+    .catch(() => undefined);
+}
+
 boot();
+function whenOffice(tries = 0): void {
+  if (typeof Office !== "undefined" && typeof Office.onReady === "function") {
+    void Office.onReady(() => listen());
+    return;
+  }
+  if (tries < 100) setTimeout(() => whenOffice(tries + 1), 100);
+}
+whenOffice();

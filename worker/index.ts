@@ -39,7 +39,12 @@ export default {
     if (request.method !== "POST") return reply("POST only", 405, headers);
     const origin = request.headers.get("Origin");
     if (!allowed || origin !== allowed) return reply("Origin not allowed", 403, headers);
-    if (!limiter.allow(clientAddress(request.headers))) return reply("Too many requests", 429, headers);
+    const ip = clientAddress(request.headers);
+    if (!limiter.allow(ip)) {
+      headers.set("Retry-After", String(limiter.retryAfter(ip)));
+      headers.set("Access-Control-Expose-Headers", "Retry-After");
+      return reply("Too many requests", 429, headers);
+    }
     let raw: unknown;
     try {
       raw = await request.json();
@@ -57,6 +62,11 @@ export default {
       headers: prepared.headers,
       body: prepared.body,
     });
+    const retry = upstream.headers.get("Retry-After");
+    if (retry) {
+      headers.set("Retry-After", retry);
+      headers.set("Access-Control-Expose-Headers", "Retry-After");
+    }
     const type = upstream.headers.get("Content-Type");
     if (type) headers.set("Content-Type", type);
     headers.set("Cache-Control", "no-store");

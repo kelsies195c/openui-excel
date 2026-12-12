@@ -4,7 +4,8 @@
  */
 
 export const MAX_TOKENS = 4096;
-export const RATE_LIMIT = 30;
+/** Requests per IP per hour: enough for a judge to try a dozen prompts with follow-ups and fixes. */
+export const RATE_LIMIT = 120;
 export const RATE_WINDOW_MS = 60 * 60 * 1000;
 
 const ROLES = new Set(["system", "user", "assistant"]);
@@ -47,6 +48,15 @@ export class RateLimit {
     recent.push(at);
     this.hits.set(ip, recent);
     return true;
+  }
+
+  /** Seconds until this IP may send again, for the Retry-After header. 0 when it may now. */
+  retryAfter(ip: string): number {
+    const at = this.now();
+    const recent = (this.hits.get(ip) ?? []).filter((time) => at - time < this.windowMs);
+    if (recent.length < this.limit) return 0;
+    const oldest = Math.min(...recent);
+    return Math.max(1, Math.ceil((oldest + this.windowMs - at) / 1000));
   }
 }
 

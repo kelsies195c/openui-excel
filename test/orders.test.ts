@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { describeSelection, nextDashboardSheet, writeOrders } from "../src/office/workbook";
+import { createOwnedSheet } from "../src/office/registry";
+import { describeSelection, retarget, writeOrders } from "../src/office/workbook";
 import { orderRows } from "../src/runtime/orders";
 import { selectionBrief, shapeValues } from "../src/runtime/range-shape";
 import { createSession } from "../src/runtime/session";
@@ -46,18 +47,14 @@ describe("your data", () => {
 
   it("draws the orders dashboard on a new sheet and updates it when Data changes", async () => {
     const fake = createFakeExcel();
-    await fake.run(async (context) => {
-      context.workbook.worksheets.add("Data").getRangeByIndexes(0, 5, 1, 1).values = [["keep"]];
-      await context.sync();
-    });
-    await writeOrders(fake);
-    const name = await nextDashboardSheet(fake);
-    expect(name).toBe("OpenUI 1");
+    const address = await writeOrders(fake);
+    expect(address).toBe("Data!A1:E41");
+    const sheet = await createOwnedSheet(fake);
+    expect(sheet.name).toBe("OpenUI 1");
     expect(fake.active).toBe("OpenUI 1");
-    expect(fake.value("Data", 0, 5)).toBe("keep");
 
-    const session = createSession(fake, { sheetName: name, intervalMs: 0, sourceDebounceMs: 0 });
-    const chunks = JSON.parse(readFileSync("demos/orders.oui", "utf8")) as string[];
+    const session = createSession(fake, { sheetId: sheet.id, intervalMs: 0, sourceDebounceMs: 0 });
+    const chunks = retarget(JSON.parse(readFileSync("demos/orders.oui", "utf8")) as string[], address);
     await session.replay(chunks);
     await session.idle();
 
@@ -75,6 +72,47 @@ describe("your data", () => {
     await new Promise((resolve) => setTimeout(resolve, 30));
     await session.idle();
     expect(fake.snapshot("OpenUI 1").cells.some((cell) => cell.text === String(total + 1000))).toBe(true);
-    expect(fake.value("Data", 0, 5)).toBe("keep");
+  });
+
+  it("never writes over a Data sheet that holds the user's own data", async () => {
+    const fake = createFakeExcel();
+    await fake.run(async (context) => {
+      context.workbook.worksheets.add("Data").getRangeByIndexes(0, 0, 2, 2).values = [
+        ["mine", "keep"],
+        ["a", 1],
+      ];
+      await context.sync();
+    });
+    const address = await writeOrders(fake);
+    expect(address).toBe("'Sample orders 1'!A1:E41");
+    expect(fake.value("Data", 0, 0)).toBe("mine");
+    expect(fake.value("Data", 1, 1)).toBe(1);
+    expect(fake.value("Sample orders 1", 0, 4)).toBe("revenue");
+    const chunks = retarget(JSON.parse(readFileSync("demos/orders.oui", "utf8")) as string[], address);
+    expect(chunks.join("")).toContain(`address: "'Sample orders 1'!A1:E41"`);
+    expect(chunks.join("")).not.toContain("Data!A1:E41");
+  });
+
+  it("lists every category and per-column stats for the model", async () => {
+    const fake = createFakeExcel();
+    await writeOrders(fake);
+    fake.selectRange("Data", 0, 0, 41, 5);
+    const brief = await describeSelection(fake);
+    const text = selectionBrief(brief!);
+    for (const product of ["Desk", "Lamp", "Chair", "Shelf"]) expect(text).toContain(`"${product}"`);
+    expect(text).toContain("revenue (number): min");
+    expect(text).toContain("@Distinct(data.rows.");
+    expect(text).not.toContain('["Chair", "Desk", "Lamp"]');
+  });
+
+  it("ignores a selection on a sheet OpenUI drew", async () => {
+    const fake = createFakeExcel();
+    const sheet = await createOwnedSheet(fake);
+    await fake.run(async (context) => {
+      context.workbook.worksheets.getItem(sheet.id).getRangeByIndexes(0, 0, 3, 2).values = [["a", "b"], ["c", 1], ["d", 2]];
+      await context.sync();
+    });
+    fake.selectRange(sheet.name, 0, 0, 3, 2);
+    expect(await describeSelection(fake)).toBeNull();
   });
 });
