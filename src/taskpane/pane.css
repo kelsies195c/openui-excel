@@ -1,0 +1,144 @@
+:root {
+  color: #1b2430;
+  background: #ffffff;
+  font-family: Aptos, "Segoe UI", sans-serif;
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+}
+
+button,
+textarea,
+input {
+  font: inherit;
+  color: inherit;
+}
+
+button:focus-visible,
+textarea:focus-visible,
+input:focus-visible,
+summary:focus-visible {
+  outline: 2px solid #0e6b67;
+  outline-offset: 2px;
+}
+
+#app {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  padding: 16px;
+  gap: 12px;
+}
+
+header h1 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+}
+
+header p {
+  margin: 4px 0 0;
+  color: #5e6a78;
+  font-size: 13px;
+}
+
+.demos {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.demos button,
+.draw {
+  border: 1px solid #0e6b67;
+  background: #0e6b67;
+  color: #ffffff;
+  border-radius: 4px;
+  padding: 6px 10px;
+  cursor: pointer;
+}
+
+.demos button {
+  background: #ffffff;
+  color: #0e6b67;
+}
+
+.draw {
+  align-self: flex-start;
+}
+
+button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+  color: #5e6a78;
+}
+
+textarea,
+input {
+  width: 100%;
+  border: 1px solid #d5dce3;
+  border-radius: 4px;
+  background: #fff8e8;
+  padding: 8px;
+}
+
+textarea {
+  min-height: 72px;
+  resize: vertical;
+}
+
+details {
+  border-top: 1px solid #d5dce3;
+  padding-top: 8px;
+}
+
+summary {
+  cursor: pointer;
+  color: #1b2430;
+}
+
+.settings {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+#status {
+  min-height: 1.2em;
+  margin: 0;
+  color: #5e6a78;
+  font-size: 13px;
+}
+
+#status.error {
+  color: #b42318;
+}
+
+#stream {
+  flex: 1;
+  margin: 0;
+  padding: 10px;
+  overflow: auto;
+  white-space: pre-wrap;
+  background: #f3f6f8;
+  border-left: 3px solid #0e6b67;
+  font-family: "Aptos Mono", "Cascadia Mono", "Segoe UI Mono", ui-monospace, monospace;
+  font-size: 12px;
+  line-height: 1.45;
+}

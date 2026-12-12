@@ -2,13 +2,18 @@ import {
   createQueryManager,
   createStore,
   createStreamingParser,
+  enrichErrors,
   evaluate,
   evaluateRoot,
+  mergeStatements,
   type ActionEvent,
   type ActionPlan,
   type ActionStep,
   type EvaluationContext,
+  type OpenUIError,
   type ParseResult,
+  type QueryManager,
+  type Store,
 } from "@openuidev/lang-core";
 import { excelLibrary } from "../library/excel";
 import { applyFrame } from "../office/apply";
@@ -33,15 +38,21 @@ export interface Session {
   push(chunk: string, isLast: boolean): Promise<void>;
   /** Wait until tool calls have settled and the sheet shows their results. */
   idle(): Promise<void>;
+  /** Drop the current program and clear the region it drew. */
+  begin(): Promise<void>;
+  /** Parser and validation errors for the current program, with hints for a model. */
+  errors(): OpenUIError[];
+  /** Merge a patch into the program and draw the result. */
+  applyPatch(patch: string): Promise<void>;
 }
 
 const PARK = toA1(0, 12);
 
 export function createSession(host: ExcelHost, options: SessionOptions = {}): Session {
   const interval = options.intervalMs ?? 200;
-  const parser = createStreamingParser(excelLibrary.toJSONSchema(), excelLibrary.root);
-  const store = createStore();
-  const queries = createQueryManager(createTools(host));
+  let parser = createStreamingParser(excelLibrary.toJSONSchema(), excelLibrary.root);
+  let store: Store = createStore();
+  let queries: QueryManager = createQueryManager(createTools(host));
   let lastOps: Op[] = [];
   let source = "";
   let ended = false;
@@ -52,9 +63,20 @@ export function createSession(host: ExcelHost, options: SessionOptions = {}): Se
   let waiters: Array<() => void> = [];
   let pending: Promise<void> = Promise.resolve();
 
-  queries.subscribe(() => {
+  const onQueries = () => {
     void flush(ended);
-  });
+  };
+  queries.subscribe(onQueries);
+
+  function restart(): void {
+    queries.dispose();
+    queries = createQueryManager(createTools(host));
+    queries.subscribe(onQueries);
+    store = createStore();
+    parser = createStreamingParser(excelLibrary.toJSONSchema(), excelLibrary.root);
+    source = "";
+    ended = false;
+  }
 
   function contextFor(result: ParseResult): EvaluationContext {
     const ctx: EvaluationContext = {
@@ -275,6 +297,22 @@ export function createSession(host: ExcelHost, options: SessionOptions = {}): Se
         await new Promise((resolve) => setTimeout(resolve, 0));
       }
       await pending;
+      await flush(true);
+    },
+    async begin() {
+      restart();
+      await flush(false);
+    },
+    errors() {
+      const schema = excelLibrary.toJSONSchema();
+      const names = Object.keys(schema.$defs ?? {});
+      return enrichErrors(parser.getResult(ended).meta.errors, schema, names);
+    },
+    async applyPatch(patch: string) {
+      source = mergeStatements(source, patch);
+      parser = createStreamingParser(excelLibrary.toJSONSchema(), excelLibrary.root);
+      parser.push(source, true);
+      ended = true;
       await flush(true);
     },
   };
