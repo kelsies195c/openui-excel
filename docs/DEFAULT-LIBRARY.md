@@ -1,7 +1,7 @@
 # The OpenUI default library in Excel
 
 All 82 components of `openuiLibrary` from @openuidev/react-ui 0.20.3, drawn as native Excel objects by `src/render/openui-paint.ts`.
-**62 full, 20 partial.** Full means every prop does something on the sheet. Partial says what is missing and why.
+**62 full, 20 partial.** Full means what the component shows and does works on the sheet; size props (`size`, `height`, `shape`) map onto the 12-column grid and its row heights. Partial says what is missing and why.
 
 Generated from `src/library/coverage.ts` by `npm run docs`; `test/coverage.test.ts` fails when this file or the map is out of date.
 The schemas, prompt and prompt options are vendored in `src/library/vendor/react-ui.json`; `test/openui-library.test.ts` checks the names, props and prompt against upstream.

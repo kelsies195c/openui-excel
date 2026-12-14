@@ -1,6 +1,6 @@
 /**
- * How each of the 82 OpenUI default components is drawn in Excel. `full` means every prop the
- * component has does something on the sheet; `partial` says what is missing and why.
+ * How each of the 82 OpenUI default components is drawn in Excel. `full` means what the component
+ * shows and does works on the sheet (size props map onto the grid); `partial` says what is missing and why.
  * docs/DEFAULT-LIBRARY.md is written from this map (npm run docs) and test/coverage.test.ts checks
  * that the map covers exactly the vendored library and that the document is current.
  */
@@ -118,7 +118,7 @@ export function coverageMarkdown(groups: { name: string; components: string[] }[
     "# The OpenUI default library in Excel",
     "",
     `All ${all.length} components of \`openuiLibrary\` from @openuidev/react-ui ${version}, drawn as native Excel objects by \`src/render/openui-paint.ts\`.`,
-    `**${fullCount} full, ${all.length - fullCount} partial.** Full means every prop does something on the sheet. Partial says what is missing and why.`,
+    `**${fullCount} full, ${all.length - fullCount} partial.** Full means what the component shows and does works on the sheet; size props (\`size\`, \`height\`, \`shape\`) map onto the 12-column grid and its row heights. Partial says what is missing and why.`,
     "",
     "Generated from `src/library/coverage.ts` by `npm run docs`; `test/coverage.test.ts` fails when this file or the map is out of date.",
     "The schemas, prompt and prompt options are vendored in `src/library/vendor/react-ui.json`; `test/openui-library.test.ts` checks the names, props and prompt against upstream.",
