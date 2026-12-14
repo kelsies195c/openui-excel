@@ -1,3 +1,4 @@
+import { exportFake } from "../export/xlsx";
 import { createFakeExcel } from "../office/fake-excel";
 import { mountPane } from "../taskpane/pane";
 import { mountGrid } from "./grid";
@@ -26,6 +27,15 @@ if (grid && pane) {
     openUrl(url) {
       window.open(url, "_blank", "noopener");
     },
+  });
+  document.getElementById("download")?.addEventListener("click", () => {
+    // The same workbook the grid shows: every sheet, tables, charts, rules and formulas.
+    const bytes = exportFake(book);
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
+    link.download = `${book.active.replace(/[^\w -]+/g, "").trim() || "OpenUI"}.xlsx`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
   });
   const demo = new URLSearchParams(location.search).get("demo");
   if (demo) document.querySelector<HTMLButtonElement>(`[data-demo="${CSS.escape(demo)}"]`)?.click();

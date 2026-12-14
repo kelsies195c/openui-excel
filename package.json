@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "conformance": "node scripts/run.mjs scripts/conformance.ts",
+    "xlsx-check": "node scripts/run.mjs scripts/xlsx-check.ts",
     "streaming": "node scripts/run.mjs scripts/streaming.ts",
     "record-answers": "node scripts/run.mjs scripts/record-answers.ts",
     "preview": "node scripts/run.mjs scripts/preview.ts",
