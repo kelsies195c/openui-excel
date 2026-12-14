@@ -64,8 +64,8 @@ export interface Ctx {
   formats: Record<string, string>;
   library: LibraryKind;
   ui: Record<string, string>;
-  /** Heights of placeholders for references that have not streamed yet, by statement name. */
-  pending: Record<string, number>;
+  /** Where placeholders for references that have not streamed yet were drawn, by statement name. */
+  placeholders: Record<string, Anchor>;
 }
 
 export function isEl(value: unknown): value is El {
@@ -179,7 +179,8 @@ export function placeholder(row: number, col: number, cols: number, ctx: Ctx, ro
 /** A reference that has not streamed yet: a grey block as tall as what it will most likely be. */
 function paintPending(node: El, row: number, col: number, cols: number, ctx: Ctx): number {
   const name = text(node.props.name) || node.statementId || "";
-  const rows = ctx.pending[name] ?? pendingHeight(name, ctx.library);
+  const rows = pendingHeight(name, ctx.library);
+  ctx.placeholders[name] ??= { row, col, rows, cols };
   return placeholder(row, col, cols, ctx, rows, "…");
 }
 
@@ -918,12 +919,12 @@ export function renderTree(root: unknown, options: RenderOptions = {}): RenderRe
     formats: normalizeFormats(options.formats),
     library: options.library ?? "excel",
     ui: options.ui ?? {},
-    pending: {},
+    placeholders: {},
   };
   const columns: ColumnsOp = { kind: "columns", widths: Array.from({ length: theme.cols }, (): number => theme.colWidth) };
   ctx.ops.push(columns);
   ctx.ops.push({ kind: "gridlines", hide: true });
-  if (root == null) return { ops: ctx.ops, region: { rows: 0, cols: theme.cols }, unknown: [], anchors: {} };
+  if (root == null) return { ops: ctx.ops, region: { rows: 0, cols: theme.cols }, unknown: [], anchors: {}, placeholders: {} };
   const rows = paint(root, 0, 0, theme.cols, ctx);
   columns.widths = columnWidths(ctx.ops);
   return {
@@ -931,6 +932,7 @@ export function renderTree(root: unknown, options: RenderOptions = {}): RenderRe
     region: { rows, cols: theme.cols },
     unknown: ctx.unknown,
     anchors: ctx.anchors,
+    placeholders: ctx.placeholders,
   };
 }
 

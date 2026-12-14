@@ -653,6 +653,11 @@ function range(
             item.fill = value;
           });
         },
+        clear() {
+          write((item) => {
+            item.fill = null;
+          });
+        },
       },
       font: {
         set bold(value: boolean) {
@@ -688,7 +693,7 @@ function range(
       },
       set horizontalAlignment(value: string) {
         write((item) => {
-          item.align = value;
+          item.align = value === "General" ? null : value;
         });
       },
       set wrapText(value: boolean) {
@@ -1389,10 +1394,11 @@ function snap(sheet: SheetData): SheetSnapshot {
   const cells: CellSnapshot[] = [];
   for (const [key, item] of sheet.cells) {
     const [row, col] = key.split(",").map(Number);
-    rows = Math.max(rows, row + item.mergeRows);
-    cols = Math.max(cols, col + item.mergeCols);
     const marked = item.value != null || item.fill || item.formula || item.hidden || item.validation || item.rule || item.control || item.note || item.link || item.cond.length > 0 || Object.keys(item.borders).length > 0;
     if (!marked) continue;
+    // A cleared cell no longer counts toward the drawn area.
+    rows = Math.max(rows, row + item.mergeRows);
+    cols = Math.max(cols, col + item.mergeCols);
     cells.push({
       row,
       col,
@@ -1441,7 +1447,9 @@ function snap(sheet: SheetData): SheetSnapshot {
     charts: sheet.charts.map((chart) => {
       const link = chartSources.get(chart);
       if (link) readSource(chart, link);
-      return { ...chart, series: chart.series.map((series) => ({ ...series })) };
+      // Colors belong to points of a pie and to series otherwise; a series that left takes its color with it.
+      const shown = /Pie|Doughnut/.test(chart.type) ? chart.labels.length : chart.series.length;
+      return { ...chart, ...(chart.colors ? { colors: chart.colors.slice(0, shown) } : {}), series: chart.series.map((series) => ({ ...series })) };
     }),
     tables: sheet.tables.map((table) => ({ ...table, rows: table.rows + 1 })),
   };

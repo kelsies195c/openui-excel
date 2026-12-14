@@ -75,7 +75,7 @@ export interface ExcelRange {
   formulas: (string | number)[][];
   numberFormat: string[][];
   format: {
-    fill: { color: string };
+    fill: { color: string; clear(): void };
     font: { bold: boolean; italic: boolean; size: number; color: string; name: string; strikethrough: boolean };
     horizontalAlignment: string;
     wrapText: boolean;

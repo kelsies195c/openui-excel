@@ -309,6 +309,9 @@ export function createSession(host: ExcelHost, options: SessionOptions = {}): Se
       return running;
     }
     running = (async () => {
+      // Yield first, so `running` is set before draw starts: evaluating queries inside draw can
+      // call flush again synchronously, and that call must join this one, not start a second draw.
+      await null;
       try {
         do {
           again = false;
@@ -554,7 +557,8 @@ export function createSession(host: ExcelHost, options: SessionOptions = {}): Se
         await new Promise((resolve) => setTimeout(resolve, 0));
       }
       await pending;
-      await flush(true);
+      // Mid-stream this redraws the stream as it stands; it does not end it.
+      await flush(ended);
     },
     async begin() {
       restart();

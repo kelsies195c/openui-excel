@@ -260,6 +260,8 @@ export interface RenderResult {
   region: { rows: number; cols: number };
   unknown: string[];
   anchors: Record<string, Anchor>;
+  /** Grey blocks for references that have not streamed yet, by statement name. */
+  placeholders?: Record<string, Anchor>;
 }
 
 export interface OpDiff {

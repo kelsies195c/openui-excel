@@ -1,4 +1,4 @@
-import type { CellOp, ChartOp, ChartType, CondOp, Op, OpDiff, RenderResult, TableOp, ValidationOp } from "../render/ops";
+import type { BorderOp, CellOp, ChartOp, ChartType, CondOp, FillOp, Op, OpDiff, RenderResult, TableOp, ValidationOp } from "../render/ops";
 import { toA1 } from "../render/address";
 import { qualifyFormula } from "../render/formula";
 import { metricStyle, theme } from "../render/theme";
@@ -80,6 +80,40 @@ export async function resetSheet(host: ExcelHost, id: string): Promise<DrawTarge
   });
 }
 
+type Rect = { row: number; col: number; rows: number; cols: number };
+
+function overlap(a: Rect, b: Rect): Rect | null {
+  const row = Math.max(a.row, b.row);
+  const col = Math.max(a.col, b.col);
+  const rows = Math.min(a.row + a.rows, b.row + b.rows) - row;
+  const cols = Math.min(a.col + a.cols, b.col + b.cols) - col;
+  return rows > 0 && cols > 0 ? { row, col, rows, cols } : null;
+}
+
+function repaintFill(sheet: ExcelSheet, area: Rect, op: FillOp): void {
+  const part = overlap(area, op);
+  if (part) rangeOf(sheet, part.row, part.col, part.rows, part.cols).format.fill.color = op.color;
+}
+
+/**
+ * A fill was cleared (removed) or painted over (written). Paint back, inside its area only, what the
+ * frame draws there and the write pass will not touch: fill blocks drawn after it, then cells with
+ * their own fill, in frame order. `from` is where in the frame to start looking for fill blocks.
+ */
+function repaint(sheet: ExcelSheet, gone: FillOp, ops: Op[], writing: Op[], from = 0): void {
+  const written = new Set(writing);
+  for (let index = 0; index < ops.length; index++) {
+    const op = ops[index];
+    if (written.has(op) || (op.kind === "fill" && index < from)) continue;
+    if (op.kind === "fill") {
+      const part = overlap(gone, op);
+      if (part) rangeOf(sheet, part.row, part.col, part.rows, part.cols).format.fill.color = op.color;
+    } else if (op.kind === "cell" && op.fill && overlap(gone, { row: op.row, col: op.col, rows: 1, cols: 1 })) {
+      rangeOf(sheet, op.row, op.col).format.fill.color = op.fill;
+    }
+  }
+}
+
 function drop(sheet: ExcelSheet, op: Op, sheetName: string): void {
   switch (op.kind) {
     case "cell":
@@ -92,7 +126,8 @@ function drop(sheet: ExcelSheet, op: Op, sheetName: string): void {
       for (const edge of EDGES) rangeOf(sheet, op.row, op.col, op.rows, op.cols).format.borders.getItem(edge).style = "None";
       break;
     case "fill":
-      rangeOf(sheet, op.row, op.col, op.rows, op.cols).format.fill.color = theme.colors.paper;
+      // What else was under it is painted back by repaint().
+      rangeOf(sheet, op.row, op.col, op.rows, op.cols).format.fill.clear();
       break;
     case "rowHeight":
       rangeOf(sheet, op.row, 0).format.useStandardHeight = true;
@@ -281,8 +316,24 @@ function sameTableShape(a: TableOp, b: TableOp): boolean {
 function updateTable(sheet: ExcelSheet, op: TableOp): void {
   const width = Math.max(op.headers.length, 1);
   if (op.rows.length === 0) return;
+  writeColumnFormats(sheet, op);
   const values = op.rows.map((row) => row.map((value) => value ?? ""));
   rangeOf(sheet, op.row + 1, op.col, values.length, width).values = values;
+}
+
+/** Number formats per column, before the values land. Text columns that Excel would coerce stay text. */
+function writeColumnFormats(sheet: ExcelSheet, op: TableOp): void {
+  const first = op.row + 1;
+  const count = op.rows.length;
+  op.formats.forEach((format, index) => {
+    if (count === 0) return;
+    // Text columns stay text: a "+1" or a "3/4" in a label column is not a number.
+    const literal = format === null && op.rows.some((row) => typeof row[index] === "string" && coercible(String(row[index])));
+    const shown = format ?? (literal ? "@" : null);
+    if (!shown) return;
+    const height = count + (op.totals ? 1 : 0);
+    rangeOf(sheet, first, op.col + index, height, 1).numberFormat = Array.from({ length: height }, () => [shown]);
+  });
 }
 
 function styleHeader(sheet: ExcelSheet, op: TableOp): void {
@@ -308,15 +359,7 @@ function writeTable(sheet: ExcelSheet, op: TableOp, sheetName: string): void {
   const range = rangeOf(sheet, op.row, op.col, body.length, width);
   const first = op.row + 1;
   const count = op.rows.length;
-  op.formats.forEach((format, index) => {
-    if (count === 0) return;
-    // Text columns stay text: a "+1" or a "3/4" in a label column is not a number.
-    const literal = format === null && op.rows.some((row) => typeof row[index] === "string" && coercible(String(row[index])));
-    const shown = format ?? (literal ? "@" : null);
-    if (!shown) return;
-    const height = count + (op.totals ? 1 : 0);
-    rangeOf(sheet, first, op.col + index, height, 1).numberFormat = Array.from({ length: height }, () => [shown]);
-  });
+  writeColumnFormats(sheet, op);
   range.values = body;
   if (op.totals) {
     const row = rangeOf(sheet, first + count, op.col, 1, width);
@@ -499,11 +542,47 @@ export async function applyFrame(
       if (op.kind !== "merge" && op.kind !== "table" && op.kind !== "chart") drop(sheet, op, sheetName);
     }
 
-    const writing = [...diff.added, ...diff.updated];
+    // Clearing a removed cell or table body also wiped what unchanged ops had put there: their
+    // borders, fills, number formats, rules. Those ops are written again, so the sheet ends up as a
+    // fresh draw of this frame would leave it.
+    const cleared: Rect[] = [];
+    for (const op of diff.removed) {
+      if (op.kind === "cell") cleared.push({ row: op.row, col: op.col, rows: 1, cols: 1 });
+      else if (op.kind === "table" && !inPlace.has(op.name)) cleared.push({ row: op.row, col: op.col, rows: tableHeight(op), cols: Math.max(op.headers.length, 1) });
+    }
+    const changed = new Set<Op>([...diff.added, ...diff.updated]);
+    const touches = (op: Rect) => cleared.some((area) => overlap(area, op));
+    const inside = (op: Rect) => cleared.some((area) => op.row >= area.row && op.col >= area.col && op.row + op.rows <= area.row + area.rows && op.col + op.cols <= area.col + area.cols);
+    const again = new Set<Op>();
+    if (cleared.length) {
+      for (const op of frame.ops) {
+        if (changed.has(op)) continue;
+        if (op.kind === "fill") {
+          for (const area of cleared) repaintFill(sheet, area, op);
+        } else if (op.kind === "cell" || op.kind === "validation" || op.kind === "checkbox" || op.kind === "link" || op.kind === "note") {
+          if (touches({ row: op.row, col: op.col, rows: 1, cols: 1 })) again.add(op);
+        } else if (op.kind === "border") {
+          if (touches(op)) again.add(op);
+        } else if (op.kind === "cond") {
+          // Rules are added, not set: write one again only when all of its cells were cleared.
+          if (inside(op)) again.add(op);
+        }
+      }
+    }
+    // A box drawn again over another box: the later one in the frame must win the shared edges again.
+    const boxes = frame.ops.filter((op): op is BorderOp => op.kind === "border");
+    for (const op of boxes) {
+      if (!changed.has(op) && !again.has(op)) continue;
+      for (const later of boxes.slice(boxes.indexOf(op) + 1)) if (!changed.has(later) && overlap(op, later)) again.add(later);
+    }
+    // Frame order, as a fresh draw writes them: later ops (borders, rules) land on earlier ones.
+    const writing = frame.ops.filter((op) => changed.has(op) || again.has(op));
     const newTables = writing.filter((op): op is TableOp => op.kind === "table" && !inPlace.has(op.name));
     // A table that moved: delete it and sync before it is added again where it now belongs.
     if (deletedTable && newTables.length > 0) await context.sync();
 
+    // Under a removed fill, first what stays (unchanged fills and cells); the new fills go on top.
+    for (const gone of diff.removed) if (gone.kind === "fill") repaint(sheet, gone, frame.ops, writing);
     for (const op of writing) {
       if (op.kind === "columns") writeWidths(sheet, op.widths);
       else if (op.kind === "fill") rangeOf(sheet, op.row, op.col, op.rows, op.cols).format.fill.color = op.color;
@@ -512,9 +591,26 @@ export async function applyFrame(
         if (op.hide && host.supports("ExcelApi", "1.8")) sheet.showGridlines = false;
       }
     }
+    for (const op of writing) if (op.kind === "fill") repaint(sheet, op, frame.ops, writing, frame.ops.indexOf(op) + 1);
     // A card's fill is redrawn as it grows and would cover a table header written in an earlier frame.
-    if (writing.some((op) => op.kind === "fill")) {
+    if (writing.some((op) => op.kind === "fill") || diff.removed.some((op) => op.kind === "fill")) {
       for (const op of frame.ops) if (op.kind === "table" && !newTables.includes(op)) styleHeader(sheet, op);
+    }
+    // An updated cell keeps whatever its last op set and this one does not: put those back as a
+    // fresh draw would have them, the frame's fill under the cell or none.
+    const updatedCells = new Set(diff.updated.filter((op) => op.kind === "cell"));
+    const fills = frame.ops.filter((op): op is FillOp => op.kind === "fill");
+    for (const op of updatedCells) {
+      if (op.kind !== "cell") continue;
+      const range = rangeOf(sheet, op.row, op.col);
+      const under = [...fills].reverse().find((fill) => op.row >= fill.row && op.row < fill.row + fill.rows && op.col >= fill.col && op.col < fill.col + fill.cols);
+      if (!op.fill) {
+        if (under) range.format.fill.color = under.color;
+        else range.format.fill.clear();
+      }
+      if (!op.align) range.format.horizontalAlignment = "General";
+      if (!op.wrap) range.format.wrapText = false;
+      if (!op.font?.strike) range.format.font.strikethrough = false;
     }
     for (const op of writing) {
       if (op.kind === "cell") writeCell(sheet, op);

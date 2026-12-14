@@ -36,9 +36,11 @@ const pendingSchemaCache = new WeakMap<object, LibraryJSONSchema>();
 export function pendingSchema(schema: LibraryJSONSchema): LibraryJSONSchema {
   const cached = pendingSchemaCache.get(schema);
   if (cached) return cached;
-  const defs = (schema as { $defs?: Record<string, unknown> }).$defs ?? {};
+  const { $defs: defs = {}, properties } = schema as { $defs?: Record<string, unknown>; properties?: Record<string, unknown> };
   const next = {
     ...schema,
+    // lang-core takes the component list from `properties` when a schema has it, else from `$defs`.
+    ...(properties ? { properties: { ...properties, [PENDING]: { $ref: `#/$defs/${PENDING}` } } } : {}),
     $defs: {
       ...defs,
       [PENDING]: { type: "object", properties: { name: { type: "string" } }, required: ["name"] },
