@@ -571,6 +571,11 @@ export async function applyFrame(
     }
     // A box drawn again over another box: the later one in the frame must win the shared edges again.
     const boxes = frame.ops.filter((op): op is BorderOp => op.kind === "border");
+    // A removed box took its edges off; boxes that stay and share those cells draw theirs again.
+    for (const gone of diff.removed) {
+      if (gone.kind !== "border") continue;
+      for (const op of boxes) if (!changed.has(op) && overlap(gone, op)) again.add(op);
+    }
     for (const op of boxes) {
       if (!changed.has(op) && !again.has(op)) continue;
       for (const later of boxes.slice(boxes.indexOf(op) + 1)) if (!changed.has(later) && overlap(op, later)) again.add(later);
@@ -631,7 +636,17 @@ export async function applyFrame(
         if (op.kind === "cond" && op.row === gone.row && op.col === gone.col && op.rows === gone.rows && op.cols === gone.cols) ruled.add(op);
       }
     }
-    for (const op of ruled) writeCond(sheet, op);
+    // Rules on one range apply in the order they were added. A new rule beside rules already there:
+    // clear the range and add them all again in frame order, as a fresh draw would.
+    const sameRange = (a: CondOp, b: CondOp) => a.row === b.row && a.col === b.col && a.rows === b.rows && a.cols === b.cols;
+    const conds = frame.ops.filter((op): op is CondOp => op.kind === "cond");
+    for (const op of [...ruled]) {
+      const siblings = conds.filter((other) => other !== op && sameRange(other, op));
+      if (!siblings.length || siblings.every((other) => ruled.has(other))) continue;
+      if (features.conditional) rangeOf(sheet, op.row, op.col, op.rows, op.cols).conditionalFormats.clearAll();
+      for (const other of siblings) ruled.add(other);
+    }
+    for (const op of conds) if (ruled.has(op)) writeCond(sheet, op);
     for (const op of writing) {
       if (op.kind === "checkbox") writeCheckbox(sheet, op.row, op.col);
       else if (op.kind === "link" && features.links) rangeOf(sheet, op.row, op.col).hyperlink = { address: op.url, textToDisplay: op.text };

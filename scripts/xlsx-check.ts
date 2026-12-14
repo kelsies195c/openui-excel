@@ -79,18 +79,18 @@ for (const program of programs) {
   const session = createSession(book, { intervalMs: 0, library: program.openui ? openuiRenderer : excelRenderer });
   await session.replay([program.source]);
   await session.idle();
-  const sheet = session.target()?.name ?? "";
   await session.dispose();
   const file = join(work, `${program.name}.xlsx`);
   writeFileSync(file, exportFake(book, { cached: false }));
   writeFileSync(join(work, `${program.name}-cached.xlsx`), exportFake(book));
   totals.workbooks += 1;
-  const formulas = book.snapshot(sheet).cells.filter((cell) => cell.formula);
-  const images = formulas.filter((cell) => /^=?IMAGE\(/i.test(cell.formula ?? ""));
-  const checked = formulas.filter((cell) => !images.includes(cell));
+  // Every sheet: the drawn one, and the hidden one whose formulas feed the charts.
+  const formulas = book.sheetList().flatMap((tab) => book.snapshot(tab.name).cells.filter((cell) => cell.formula).map((cell) => ({ sheet: tab.name, cell })));
+  const images = formulas.filter(({ cell }) => /^=?IMAGE\(/i.test(cell.formula ?? ""));
+  const checked = formulas.filter((item) => !images.includes(item));
   totals.image += images.length;
   if (!hasOffice) {
-    for (const cell of checked) {
+    for (const { cell } of checked) {
       totals.formulas += 1;
       const text = cell.formula ?? "";
       const balanced = (text.match(/"/g) ?? []).length % 2 === 0 && [...text.replace(/"[^"]*"/g, "")].reduce((depth, ch) => (depth < 0 ? depth : depth + (ch === "(" ? 1 : ch === ")" ? -1 : 0)), 0) === 0;
@@ -101,7 +101,7 @@ for (const program of programs) {
   }
   const out = join(work, program.name);
   mkdirSync(out, { recursive: true });
-  // Every sheet to its own CSV, raw values (not as shown), UTF-8.
+  // Every sheet to its own CSV (<file>-<sheet>.csv), raw values (not as shown), UTF-8.
   const run = spawnSync(
     "soffice",
     [`-env:UserInstallation=file://${join(work, "profile")}`, "--headless", "--norestore", "--convert-to", "csv:Text - txt - csv (StarCalc):44,34,76,1,,0,false,true,false,false,false,-1", "--outdir", out, file],
@@ -111,13 +111,19 @@ for (const program of programs) {
     totals.mismatches.push(`${program.name}: soffice exited ${run.status}`);
     continue;
   }
-  const csv = readdirSync(out).find((name) => name.endsWith(`-${sheet}.csv`)) ?? readdirSync(out).find((name) => name.endsWith(".csv"));
-  const grid = csv ? parseCsv(readFileSync(join(out, csv), "utf8")) : [];
-  for (const cell of checked) {
+  const grids = new Map<string, string[][]>();
+  const gridOf = (name: string) => {
+    if (!grids.has(name)) {
+      const csv = readdirSync(out).find((entry) => entry === `${program.name}-${name}.csv`);
+      grids.set(name, csv ? parseCsv(readFileSync(join(out, csv), "utf8")) : []);
+    }
+    return grids.get(name)!;
+  };
+  for (const { sheet: tab, cell } of checked) {
     totals.formulas += 1;
-    const got = grid[cell.row]?.[cell.col] ?? "";
+    const got = gridOf(tab)[cell.row]?.[cell.col] ?? "";
     if (same(cell.value, got)) totals.matched += 1;
-    else if (totals.mismatches.length < 20) totals.mismatches.push(`${program.name} ${cell.formula}: lang-core ${JSON.stringify(cell.value)}, LibreOffice ${JSON.stringify(got)}`);
+    else if (totals.mismatches.length < 20) totals.mismatches.push(`${program.name} ${tab}!${cell.formula}: lang-core ${JSON.stringify(cell.value)}, LibreOffice ${JSON.stringify(got)}`);
   }
   console.log(`${program.name.padEnd(28)} ${checked.length} formulas, ${images.length} IMAGE()`);
 }
