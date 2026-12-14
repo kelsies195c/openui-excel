@@ -64,9 +64,15 @@ export function pendingLibrary(library: Library): Library {
   return next;
 }
 
-/** Plain names (not `$state`, not dotted paths) that lang-core reported unresolved. */
-export function pendingNames(result: ParseResult): string[] {
-  return (result.meta.unresolved ?? []).filter((name) => /^[A-Za-z_]\w*$/.test(name) && name !== "root");
+/**
+ * Names lang-core reported unresolved that stand as an element of a list, as children do in
+ * `Stack([header, kpis, chart])`. A name used in an expression (`data.rows`, `total * 2`) is a
+ * value, not a slot, and stays unresolved.
+ */
+export function pendingNames(result: ParseResult, source: string): string[] {
+  return (result.meta.unresolved ?? []).filter(
+    (name) => /^[A-Za-z_]\w*$/.test(name) && name !== "root" && new RegExp(`[[,]\\s*${name}\\s*(?=[,\\]])`).test(source),
+  );
 }
 
 /**

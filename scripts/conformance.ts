@@ -24,6 +24,7 @@ import {
 import { createFixtureLibrary, fixturesDir, loadFixtureSpec } from "../src/library/fixture";
 import { cellConflicts } from "../src/render/ops";
 import { renderTree } from "../src/render/layout";
+import { sheetLevel1, sheetLevel2 } from "../src/conformance/sheet";
 
 type Dict = Record<string, unknown>;
 
@@ -233,6 +234,7 @@ let failed = 0;
 let passed = 0;
 let rendererPass = 0;
 let rendererFail = 0;
+const sheet = { l1Pass: 0, l1Fail: 0, l2Pass: 0, l2Fail: 0 };
 for (const area of areas()) {
   let areaPass = 0;
   let areaFail = 0;
@@ -251,6 +253,22 @@ for (const area of areas()) {
     } else if (!files["validation.json"] && (JSON.parse(files["expected.json"]) as Dict).root != null) {
       rendererPass += 1;
     }
+    if (!files["validation.json"]) {
+      const l1 = await sheetLevel1({ id, files }, spec);
+      if (l1.length) {
+        sheet.l1Fail += 1;
+        console.error(`FAIL sheet L1 ${id}`);
+        for (const diff of l1) console.error(`  ${diff}`);
+      } else sheet.l1Pass += 1;
+    }
+    if (files["interactions.json"]) {
+      const l2 = await sheetLevel2({ id, files }, spec);
+      if (l2.length) {
+        sheet.l2Fail += 1;
+        console.error(`FAIL sheet L2 ${id}`);
+        for (const diff of l2) console.error(`  ${diff}`);
+      } else sheet.l2Pass += 1;
+    }
     if (diffs.length || rendered.length) {
       areaFail += 1;
       failed += 1;
@@ -264,12 +282,14 @@ for (const area of areas()) {
   console.log(`${area}: ${areaPass} pass, ${areaFail} fail`);
 }
 
-console.log(`total: ${passed} pass, ${failed} fail`);
-console.log(`renderer: ${rendererPass} pass, ${rendererFail} fail`);
+console.log(`L1 through lang-core: ${passed} pass, ${failed} fail`);
+console.log(`L1 renderer layout: ${rendererPass} pass, ${rendererFail} fail`);
+console.log(`L1 through the session and the sheet: ${sheet.l1Pass} pass, ${sheet.l1Fail} fail`);
+console.log(`L2 through the session and the sheet: ${sheet.l2Pass} pass, ${sheet.l2Fail} fail`);
 const stampPath = resolve("src/generated/conformance.json");
 mkdirSync(dirname(stampPath), { recursive: true });
 writeFileSync(
   stampPath,
-  `${JSON.stringify({ passed, failed, rendererPassed: rendererPass, rendererFailed: rendererFail }, null, 2)}\n`,
+  `${JSON.stringify({ passed, failed, rendererPassed: rendererPass, rendererFailed: rendererFail, sheetL1Passed: sheet.l1Pass, sheetL1Failed: sheet.l1Fail, sheetL2Passed: sheet.l2Pass, sheetL2Failed: sheet.l2Fail }, null, 2)}\n`,
 );
-if (failed || rendererFail) process.exit(1);
+if (failed || rendererFail || sheet.l1Fail || sheet.l2Fail) process.exit(1);

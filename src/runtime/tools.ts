@@ -79,3 +79,14 @@ export async function readRange(host: ExcelHost, address: string): Promise<Range
   });
   return { address, values: loaded.values, ...shaped, ...(Object.keys(formats).length ? { formats } : {}) };
 }
+
+/** A ToolProvider from plain functions by name. A missing name throws ToolNotFoundError, as lang-core expects. */
+export function toolsFrom(record: Record<string, (args: Record<string, unknown>) => Promise<unknown>>): ToolProvider {
+  return {
+    async callTool(toolName, args) {
+      const tool = record[toolName];
+      if (!tool) throw new ToolNotFoundError(toolName, Object.keys(record));
+      return tool(args ?? {});
+    },
+  };
+}

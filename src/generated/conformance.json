@@ -2,5 +2,9 @@
   "passed": 59,
   "failed": 0,
   "rendererPassed": 55,
-  "rendererFailed": 0
+  "rendererFailed": 0,
+  "sheetL1Passed": 58,
+  "sheetL1Failed": 0,
+  "sheetL2Passed": 12,
+  "sheetL2Failed": 0
 }

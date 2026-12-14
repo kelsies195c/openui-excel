@@ -96,6 +96,8 @@ export interface Session {
 }
 
 const PARK = toA1(0, 0);
+/** The column right of everything the layout draws. */
+const PARK_COL = 12;
 
 export function createSession(host: ExcelHost, options: SessionOptions = {}): Session {
   const interval = options.intervalMs ?? 250;
@@ -199,7 +201,7 @@ export function createSession(host: ExcelHost, options: SessionOptions = {}): Se
     const ctx = contextFor(result);
     prepare(result, ctx);
     // Mid-stream, references that have not arrived keep their slot as a placeholder.
-    const pending = !final && showPending ? pendingNames(result) : [];
+    const pending = !final && showPending ? pendingNames(result, source) : [];
     const drawn = pending.length ? parseWithPending(source, pending, schema, library.root) : result;
     const root = evaluateRoot(drawn, { ctx, library: pending.length ? pendingLibrary(library) : library, store });
     const frame = renderTree(root, { state: store.getSnapshot(), formats: sourceFormats(result), library: lib.kind, ui });
@@ -451,12 +453,16 @@ export function createSession(host: ExcelHost, options: SessionOptions = {}): Se
     });
   }
 
-  /** Move the selection to the title, so the same button cell can be clicked again. */
+  /**
+   * Move the selection to the title, so the same button cell can be clicked again. When A1 is
+   * itself a button (a program whose first child is one), park just right of the drawn columns.
+   */
   async function park(): Promise<void> {
     if (!target || disposed) return;
     const id = target.id;
+    const busy = (lastOps ?? []).some((op) => op.kind === "button" && op.row === 0 && op.col === 0);
     await host.run(async (context) => {
-      context.workbook.worksheets.getItem(id).getRangeByIndexes(0, 0, 1, 1).select();
+      context.workbook.worksheets.getItem(id).getRangeByIndexes(0, busy ? PARK_COL : 0, 1, 1).select();
       await context.sync();
     });
   }
