@@ -372,8 +372,33 @@ export function mountGrid(root: HTMLElement, book: FakeExcel): GridView {
     if (spill > w) style.push(`width:${spill}px`);
     if (spill > w && snap.showGridlines && !cell.fill) style.push("background:#fff");
     const wrapClass = cell.wrap ? " wrap" : "";
-    const dataAttr = cell.validation ? ` data-list="1"` : "";
-    return `<div class="pg-cell" style="${box.join(";")}"${dataAttr}><div class="pg-text${wrapClass}" style="${style.join(";")}">${esc(text)}</div></div>`;
+    const dataAttr = cell.validation && cell.control !== "Checkbox" ? ` data-list="1"` : "";
+    // Conditional formats: a status word takes its badge colors, a number its data bar.
+    let bar = "";
+    for (const rule of cell.cond ?? []) {
+      if (rule.type === "equals" && String(value ?? "").toUpperCase() === rule.text.toUpperCase()) {
+        box.push(`background:${rule.fill}`);
+        style.push(`color:${rule.ink}`, "font-weight:600");
+      } else if (rule.type === "dataBar" && typeof value === "number" && rule.max > rule.min) {
+        const share = Math.max(0, Math.min(1, (value - rule.min) / (rule.max - rule.min)));
+        bar = `<div class="pg-databar" style="width:${(share * 100).toFixed(1)}%;background:${rule.color}"></div>`;
+      }
+    }
+    if (cell.strike) style.push("text-decoration:line-through");
+    const note = cell.note ? `<div class="pg-note" title="${esc(cell.note)}"></div>` : "";
+    if (cell.control === "Checkbox" || (cell.validation === "TRUE,FALSE" && typeof value === "boolean")) {
+      const on = value === true;
+      return `<div class="pg-cell" style="${box.join(";")}"><div class="pg-check${on ? " on" : ""}" data-row="${cell.row}" data-col="${cell.col}" role="checkbox" aria-checked="${on}">${on ? "✓" : ""}</div>${note}</div>`;
+    }
+    const image = /^=IMAGE\("([^"]+)"/i.exec(cell.formula ?? "");
+    if (image) {
+      return `<div class="pg-cell" style="${box.join(";")}"><img class="pg-image" src="${esc(image[1])}" alt="${esc(text)}" loading="lazy" referrerpolicy="no-referrer">${note}</div>`;
+    }
+    if (cell.link) {
+      style.push("color:#2B5AA0", "text-decoration:underline");
+      return `<div class="pg-cell" style="${box.join(";")}"${dataAttr}><a class="pg-text pg-link${wrapClass}" href="${esc(cell.link)}" target="_blank" rel="noopener" style="${style.join(";")}">${esc(text)}</a>${note}</div>`;
+    }
+    return `<div class="pg-cell" style="${box.join(";")}"${dataAttr}>${bar}<div class="pg-text${wrapClass}" style="${style.join(";")}">${esc(text)}</div>${note}</div>`;
   }
 
   function tableHtml(table: SheetSnapshot["tables"][number], top: number): string {
@@ -569,6 +594,14 @@ export function mountGrid(root: HTMLElement, book: FakeExcel): GridView {
   scroller.addEventListener("mousedown", (event) => {
     const element = event.target as HTMLElement;
     if (event.button !== 0 || element.closest(".pg-dd-list, .pg-dd-arrow, .pg-editor")) return;
+    const box = element.closest<HTMLElement>(".pg-check");
+    if (box) {
+      // Like Excel's in-cell checkbox: a click flips the cell between TRUE and FALSE.
+      event.preventDefault();
+      book.edit(snap.name, Number(box.dataset.row), Number(box.dataset.col), box.classList.contains("on") ? "FALSE" : "TRUE");
+      return;
+    }
+    if (element.closest(".pg-link")) return;
     if (element.closest(".pg-chart")) {
       // Like Excel, a click on a chart selects the chart, not the cells under it.
       event.preventDefault();
