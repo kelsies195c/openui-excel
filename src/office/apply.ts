@@ -1,9 +1,9 @@
-import type { CellOp, ChartOp, Op, OpDiff, RenderResult, TableOp } from "../render/ops";
+import type { CellOp, ChartOp, ChartType, CondOp, Op, OpDiff, RenderResult, TableOp, ValidationOp } from "../render/ops";
 import { toA1 } from "../render/address";
 import { qualifyFormula } from "../render/formula";
 import { metricStyle, theme } from "../render/theme";
 import { BLOCK, CHART_BAND, CHART_BANDS, DATA_SHEET, NotOwnedError, blockRow, dataSheet, readRegistry } from "./registry";
-import type { ExcelHost, ExcelRange, ExcelSheet } from "./types";
+import type { ExcelContext, ExcelHost, ExcelRange, ExcelSheet } from "./types";
 
 export { DATA_SHEET };
 
@@ -13,13 +13,18 @@ export const PREFIX = "OpenUI_";
 /** Rows of one chart's source block. Row 0 of the block is the series header. */
 const CHART_ROWS = BLOCK - 1;
 
-const CHART_TYPE: Record<ChartOp["chartType"], string> = {
+const CHART_TYPE: Record<ChartType, string> = {
   bar: "BarClustered",
+  barStacked: "BarStacked",
   column: "ColumnClustered",
+  columnStacked: "ColumnStacked",
   line: "Line",
   area: "Area",
+  areaStacked: "AreaStacked",
   pie: "Pie",
   donut: "Doughnut",
+  radar: "Radar",
+  scatter: "XYScatter",
 };
 
 /** Where a program is drawn: an owned sheet, addressed by id so a rename does not break it. */
@@ -105,9 +110,107 @@ function drop(sheet: ExcelSheet, op: Op, sheetName: string): void {
     case "validation":
       rangeOf(sheet, op.row, op.col).dataValidation.clear();
       break;
+    case "link":
+      if (features.links) rangeOf(sheet, op.row, op.col).clear("Hyperlinks");
+      break;
+    case "note":
+      dropNote(sheet, op.row, op.col, sheetName);
+      break;
+    case "checkbox": {
+      const range = rangeOf(sheet, op.row, op.col);
+      if (features.checkboxes) range.control = { type: "Empty" };
+      else {
+        range.dataValidation.clear();
+        if (features.conditional) range.conditionalFormats.clearAll();
+      }
+      break;
+    }
+    case "cond":
+      if (features.conditional) rangeOf(sheet, op.row, op.col, op.rows, op.cols).conditionalFormats.clearAll();
+      break;
     default:
       break;
   }
+}
+
+/** What this Excel can do, from its requirement sets. Set at the start of each frame. */
+const features = { links: true, notes: false, comments: false, checkboxes: false, conditional: true, chartStyle: true };
+
+function detect(host: ExcelHost): void {
+  features.links = host.supports("ExcelApi", "1.7");
+  features.notes = host.supports("ExcelApi", "1.18");
+  features.comments = !features.notes && host.supports("ExcelApi", "1.10");
+  features.checkboxes = host.supports("ExcelApi", "1.18");
+  features.conditional = host.supports("ExcelApi", "1.6");
+  features.chartStyle = host.supports("ExcelApi", "1.7");
+}
+
+let noteContext: ExcelContext | null = null;
+
+function writeNote(sheet: ExcelSheet, row: number, col: number, text: string, sheetName: string): void {
+  if (features.notes && sheet.notes) sheet.notes.add(rangeOf(sheet, row, col), text);
+  else if (features.comments && noteContext?.workbook.comments) noteContext.workbook.comments.add(`'${sheetName.replaceAll("'", "''")}'!${toA1(row, col)}`, text);
+}
+
+function dropNote(sheet: ExcelSheet, row: number, col: number, sheetName: string): void {
+  if (features.notes && sheet.notes) sheet.notes.getItem(`'${sheetName.replaceAll("'", "''")}'!${toA1(row, col)}`).delete();
+  else if (features.comments && noteContext?.workbook.comments) noteContext.workbook.comments.getItemByCell(`'${sheetName.replaceAll("'", "''")}'!${toA1(row, col)}`).delete();
+}
+
+/** Excel's data validation: a dropdown list, a number or date range, a text length, or a formula. */
+function writeValidation(sheet: ExcelSheet, op: ValidationOp): void {
+  const cell = rangeOf(sheet, op.row, op.col);
+  cell.dataValidation.clear();
+  if (op.list) {
+    cell.dataValidation.rule = { list: { inCellDropDown: true, source: op.list.join(",") } };
+    return;
+  }
+  const rule = op.rule;
+  if (!rule) return;
+  const bounds = (min?: number, max?: number) =>
+    min !== undefined && max !== undefined
+      ? { formula1: min, formula2: max, operator: "Between" }
+      : min !== undefined
+        ? { formula1: min, operator: "GreaterThanOrEqualTo" }
+        : max !== undefined
+          ? { formula1: max, operator: "LessThanOrEqualTo" }
+          : { formula1: -1e15, formula2: 1e15, operator: "Between" };
+  if (rule.kind === "number") cell.dataValidation.rule = rule.integer ? { wholeNumber: bounds(rule.min, rule.max) } : { decimal: bounds(rule.min, rule.max) };
+  else if (rule.kind === "date") cell.dataValidation.rule = { date: { formula1: "=DATE(1900,1,1)", operator: "GreaterThanOrEqualTo" } };
+  else if (rule.kind === "length") cell.dataValidation.rule = { textLength: bounds(rule.min ?? 0, rule.max) };
+  else cell.dataValidation.rule = { custom: { formula: `=${rule.formula.replaceAll("{cell}", toA1(op.row, op.col))}` } };
+  if (op.message) cell.dataValidation.errorAlert = { message: op.message, showAlert: true, style: "Stop", title: "Check this value" };
+}
+
+/** A data bar for a progress number, or a fill and ink for one status word. */
+function writeCond(sheet: ExcelSheet, op: CondOp): void {
+  if (!features.conditional) return;
+  const range = rangeOf(sheet, op.row, op.col, op.rows, op.cols);
+  if (op.rule.type === "dataBar") {
+    const bar = range.conditionalFormats.add("DataBar").dataBar;
+    bar.barDirection = "LeftToRight";
+    bar.positiveFormat.fillColor = op.rule.color;
+    bar.positiveFormat.gradientFill = false;
+    bar.lowerBoundRule = { type: "Number", formula: String(op.rule.min) };
+    bar.upperBoundRule = { type: "Number", formula: String(op.rule.max) };
+    return;
+  }
+  const value = range.conditionalFormats.add("CellValue").cellValue;
+  value.format.fill.color = op.rule.fill;
+  value.format.font.color = op.rule.ink;
+  value.rule = { formula1: `="${op.rule.text.replaceAll('"', '""')}"`, operator: "EqualTo" };
+}
+
+/** In-cell checkbox where Excel has one (ExcelApi 1.18), else a TRUE/FALSE dropdown that turns green when TRUE. */
+function writeCheckbox(sheet: ExcelSheet, row: number, col: number): void {
+  const range = rangeOf(sheet, row, col);
+  if (features.checkboxes) {
+    range.control = { type: "Checkbox" };
+    return;
+  }
+  range.dataValidation.clear();
+  range.dataValidation.rule = { list: { inCellDropDown: true, source: "TRUE,FALSE" } };
+  writeCond(sheet, { kind: "cond", row, col, rows: 1, cols: 1, rule: { type: "equals", text: "TRUE", fill: theme.colors.tone.success.fill, ink: theme.colors.tone.success.ink } });
 }
 
 const ALIGN = { left: "Left", center: "Center", right: "Right" } as const;
@@ -150,6 +253,7 @@ function writeCell(sheet: ExcelSheet, op: CellOp): void {
   }
   if (op.align) range.format.horizontalAlignment = ALIGN[op.align];
   if (op.wrap) range.format.wrapText = true;
+  if (op.font?.strike) range.format.font.strikethrough = true;
 }
 
 /** Table names are unique in the workbook, so each sheet gets its own suffix. */
@@ -246,8 +350,11 @@ function chartMatrix(op: ChartOp): (string | number)[][] {
   const rows: (string | number)[][] = [];
   for (let index = 0; index < height; index++) {
     rows.push([
-      op.labels[index] ?? "",
-      ...op.series.map((series) => series.values[index] ?? ""),
+      op.chartType === "scatter" && Number.isFinite(Number(op.labels[index])) ? Number(op.labels[index]) : (op.labels[index] ?? ""),
+      ...op.series.map((series) => {
+        const value = series.values[index];
+        return value === undefined || Number.isNaN(value) ? "" : value;
+      }),
     ]);
   }
   return [header, ...rows];
@@ -256,7 +363,7 @@ function chartMatrix(op: ChartOp): (string | number)[][] {
 /** Excel draws bar categories bottom up. Writing them reversed keeps the table's order top down. */
 function rowOrder(op: ChartOp, count: number): number[] {
   const order = Array.from({ length: count }, (_, index) => index);
-  return op.chartType === "bar" ? order.reverse() : order;
+  return op.chartType === "bar" || op.chartType === "barStacked" ? order.reverse() : order;
 }
 
 /**
@@ -278,8 +385,8 @@ function writeChartData(data: ExcelSheet, op: ChartOp, band: number, target: Dra
       if (formula && seriesIndex + 1 < width) body[at][seriesIndex + 1] = `=${qualifyFormula(formula, target.name)}`;
     });
   });
-  // Labels are text, so "2024" or "Q1" stays the category it was.
-  if (body.length) rangeOf(data, top + 1, col, body.length, 1).numberFormat = body.map(() => ["@"]);
+  // Labels are text, so "2024" or "Q1" stays the category it was. A scatter's x values stay numbers.
+  if (body.length) rangeOf(data, top + 1, col, body.length, 1).numberFormat = body.map(() => [op.chartType === "scatter" ? "General" : "@"]);
   source.formulas = [matrix[0].slice(0, width), ...body];
   // Axis labels follow the source format: $84,200 rather than 84200.
   op.series.slice(0, width - 1).forEach((series, index) => {
@@ -293,23 +400,30 @@ function writeChartData(data: ExcelSheet, op: ChartOp, band: number, target: Dra
 
 type Chart = ReturnType<ExcelSheet["charts"]["getItem"]>;
 
-/** Pie and doughnut charts have no axes. Excel refuses an axis property on them. */
-function hasAxes(type: ChartOp["chartType"]): boolean {
-  return type !== "pie" && type !== "donut";
+/** Pie and doughnut charts have no axes. Excel refuses an axis property on them. A radar's axis is its spokes. */
+function hasAxes(type: ChartType): boolean {
+  return type !== "pie" && type !== "donut" && type !== "radar";
+}
+
+/** Round charts have no axis; everything else may take axis titles. */
+function round(type: ChartType): boolean {
+  return type === "pie" || type === "donut";
 }
 
 function placeChart(sheet: ExcelSheet, op: ChartOp, chart: Chart): void {
   chart.title.text = op.title;
   chart.setPosition(rangeOf(sheet, op.row, op.col), rangeOf(sheet, op.row + op.rows - 1, op.col + op.cols - 1));
-  chart.legend.visible = op.series.length > 1 || !hasAxes(op.chartType);
+  chart.legend.visible = op.series.length > 1 || round(op.chartType);
 }
 
 function styleAxes(op: ChartOp, chart: Chart): void {
   if (!hasAxes(op.chartType)) return;
   // Keep the category labels at the bottom when a series goes below zero.
   chart.axes.categoryAxis.tickLabelPosition = "Low";
-  const values = op.series.flatMap((series) => series.values);
+  const values = op.series.flatMap((series) => series.values).filter((value) => !Number.isNaN(value));
   if (values.length && values.every((value) => value >= 0)) chart.axes.valueAxis.minimum = 0;
+  if (op.xTitle) chart.axes.categoryAxis.title.text = op.xTitle;
+  if (op.yTitle) chart.axes.valueAxis.title.text = op.yTitle;
 }
 
 /** Series colors only stick after the chart exists, so this runs in a second sync. */
@@ -327,8 +441,12 @@ function colorChart(chart: Chart, op: ChartOp): void {
     const color = palette[index % palette.length];
     const point = chart.series.getItemAt(index);
     // A line series has no fill. setSolidColor throws on Excel on the web.
-    if (op.chartType === "line") point.format.line.color = color;
-    else point.format.fill.setSolidColor(color);
+    if (op.chartType === "line" || op.chartType === "radar") point.format.line.color = color;
+    else if (op.chartType === "scatter") {
+      point.markerBackgroundColor = color;
+      point.markerForegroundColor = color;
+    } else point.format.fill.setSolidColor(color);
+    if (op.smooth && op.chartType === "line" && features.chartStyle) point.smooth = true;
   });
 }
 
@@ -355,7 +473,9 @@ export async function applyFrame(
   bind?: (sheet: ExcelSheet) => void,
 ): Promise<void> {
   const sheetName = target.name;
+  detect(host);
   await host.run(async (context) => {
+    noteContext = context;
     const sheet = context.workbook.worksheets.getItem(target.id);
     bind?.(sheet);
 
@@ -400,14 +520,26 @@ export async function applyFrame(
       if (op.kind === "cell") writeCell(sheet, op);
       else if (op.kind === "merge") rangeOf(sheet, op.row, op.col, op.rows, op.cols).merge();
       else if (op.kind === "border") box(rangeOf(sheet, op.row, op.col, op.rows, op.cols), op.color);
-      else if (op.kind === "validation") {
-        const cell = rangeOf(sheet, op.row, op.col);
-        cell.dataValidation.clear();
-        cell.dataValidation.rule = { list: { inCellDropDown: true, source: op.list.join(",") } };
-      } else if (op.kind === "table") {
+      else if (op.kind === "validation") writeValidation(sheet, op);
+      else if (op.kind === "table") {
         if (inPlace.has(op.name)) updateTable(sheet, op);
         else writeTable(sheet, op, sheetName);
       }
+    }
+    // Rules, links, notes and checkboxes go on top of the cells and tables they belong to.
+    const ruled = new Set(writing.filter((op): op is CondOp => op.kind === "cond"));
+    // Clearing one rule clears every rule on its range: put back the frame's other rules there.
+    for (const gone of diff.removed) {
+      if (gone.kind !== "cond") continue;
+      for (const op of frame.ops) {
+        if (op.kind === "cond" && op.row === gone.row && op.col === gone.col && op.rows === gone.rows && op.cols === gone.cols) ruled.add(op);
+      }
+    }
+    for (const op of ruled) writeCond(sheet, op);
+    for (const op of writing) {
+      if (op.kind === "checkbox") writeCheckbox(sheet, op.row, op.col);
+      else if (op.kind === "link" && features.links) rangeOf(sheet, op.row, op.col).hyperlink = { address: op.url, textToDisplay: op.text };
+      else if (op.kind === "note") writeNote(sheet, op.row, op.col, op.text, sheetName);
     }
 
     const data = context.workbook.worksheets.getItem(DATA_SHEET);

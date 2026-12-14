@@ -14,15 +14,18 @@ import {
   type ParseResult,
   type QueryManager,
   type Store,
+  type ToolProvider,
 } from "@openuidev/lang-core";
-import { excelLibrary, runtimeFunctions } from "../library/excel";
+import { excelRenderer, type RendererLibrary } from "../library/renderers";
+import { isoDate } from "../render/openui-paint";
+import { parseWithPending, pendingLibrary, pendingNames } from "../render/pending";
 import { applyFrame, describeError, resetSheet, type DrawTarget } from "../office/apply";
 import { createOwnedSheet, findOwned, saveProgram } from "../office/registry";
 import type { EventHandle, ExcelHost, ExcelSheet } from "../office/types";
 import { parseAddress, toA1 } from "../render/address";
 import { applyFormulas, statementExprs } from "../render/formula";
 import { renderTree } from "../render/layout";
-import { diffOps, type BindingOp, type ButtonOp, type Op, type RenderResult } from "../render/ops";
+import { diffOps, type BindingOp, type ButtonOp, type ClickEffect, type Op, type RenderResult } from "../render/ops";
 import { createTools } from "./tools";
 
 export interface FrameInfo {
@@ -45,6 +48,12 @@ export interface SessionOptions {
   onError?: (message: string) => void;
   /** Excel refused a frame and the session redrew the sheet from scratch, which worked. */
   onRecovered?: (message: string) => void;
+  /** The component set and its functions. Defaults to the add-in's own library. */
+  library?: RendererLibrary;
+  /** Tools for Query and Mutation. Defaults to the add-in's (read_range and the demo tools). */
+  tools?: ToolProvider;
+  /** Grey placeholders for references that have not streamed yet. On by default. */
+  placeholders?: boolean;
 }
 
 export interface Session {
@@ -80,15 +89,27 @@ export interface Session {
   dispose(): Promise<void>;
   /** Event handlers this session holds: its own sheet's, and one per source sheet. */
   handlerCount(): number;
+  /** What the last frame drew: its ops and the statement anchors. */
+  frame(): RenderResult | null;
+  /** The state store: `$variables` and form fields. */
+  state(): Record<string, unknown>;
 }
 
 const PARK = toA1(0, 0);
 
 export function createSession(host: ExcelHost, options: SessionOptions = {}): Session {
   const interval = options.intervalMs ?? 250;
-  let parser = createStreamingParser(excelLibrary.toJSONSchema(), excelLibrary.root);
+  const lib = options.library ?? excelRenderer;
+  const library = lib.library;
+  const schema = library.toJSONSchema();
+  const makeTools = () => options.tools ?? createTools(host);
+  const showPending = options.placeholders !== false;
+  let parser = createStreamingParser(schema, library.root);
   let store: Store = createStore();
-  let queries: QueryManager = createQueryManager(createTools(host));
+  let queries: QueryManager = createQueryManager(makeTools());
+  /** Local view state: open tabs and accordion items. */
+  let ui: Record<string, string> = {};
+  let lastFrame: RenderResult | null = null;
   /** What the sheet shows. null means unknown: the next frame resets the region and draws everything. */
   let lastOps: Op[] | null = null;
   let target: DrawTarget | null = null;
@@ -123,19 +144,21 @@ export function createSession(host: ExcelHost, options: SessionOptions = {}): Se
     sourceTimer = null;
     releaseWaiters();
     queries.dispose();
-    queries = createQueryManager(createTools(host));
+    queries = createQueryManager(makeTools());
     queries.subscribe(onQueries);
     store = createStore();
-    parser = createStreamingParser(excelLibrary.toJSONSchema(), excelLibrary.root);
+    parser = createStreamingParser(schema, library.root);
     source = "";
     ended = false;
     lastOps = null;
+    ui = {};
   }
 
   function contextFor(result: ParseResult): EvaluationContext {
     const ctx: EvaluationContext = {
       // Library functions (@Pow, @Pmt, @Distinct, @Upper) evaluate only when the context carries them.
-      functions: runtimeFunctions,
+      functions: lib.functions,
+      actions: (schema as { actions?: EvaluationContext["actions"] }).actions,
       getState: (name) => store.get(name) ?? null,
       resolveRef: (name) => {
         if (result.queryStatements.some((item) => item.statementId === name)) return queries.getResult(name);
@@ -175,11 +198,14 @@ export function createSession(host: ExcelHost, options: SessionOptions = {}): Se
     store.initialize(result.stateDeclarations ?? {}, {});
     const ctx = contextFor(result);
     prepare(result, ctx);
-    const root = evaluateRoot(result, { ctx, library: excelLibrary, store });
-    const frame = renderTree(root, { state: store.getSnapshot(), formats: sourceFormats(result) });
+    // Mid-stream, references that have not arrived keep their slot as a placeholder.
+    const pending = !final && showPending ? pendingNames(result) : [];
+    const drawn = pending.length ? parseWithPending(source, pending, schema, library.root) : result;
+    const root = evaluateRoot(drawn, { ctx, library: pending.length ? pendingLibrary(library) : library, store });
+    const frame = renderTree(root, { state: store.getSnapshot(), formats: sourceFormats(result), library: lib.kind, ui });
     const cells = new Map<string, string>();
     for (const op of frame.ops) {
-      if (op.kind === "binding") cells.set(op.target, toA1(op.row, op.col));
+      if (op.kind === "binding" && op.target && op.key === undefined && op.control !== "checkbox") cells.set(op.target, toA1(op.row, op.col));
     }
     applyFormulas(frame.ops, frame.anchors, result.root, { cells, resolve: statementExprs(source) });
     return frame;
@@ -198,11 +224,13 @@ export function createSession(host: ExcelHost, options: SessionOptions = {}): Se
       }
       const diff = diffOps(lastOps, frame.ops);
       if (diff.added.length + diff.updated.length + diff.removed.length === 0) {
+        lastFrame = frame;
         await afterDraw(final);
         return;
       }
       await applyFrame(host, diff, frame, target, watch);
       lastOps = frame.ops;
+      lastFrame = frame;
     } catch (error) {
       lastOps = null;
       if (recovering || disposed) throw error;
@@ -347,24 +375,68 @@ export function createSession(host: ExcelHost, options: SessionOptions = {}): Se
         at.col < op.col + op.cols,
     );
     if (!button) return;
-    const result = parser.getResult(true);
-    const ctx = contextFor(result);
-    await runAction(button.action, ctx, result);
+    if (button.effect) applyEffect(button.effect);
+    else {
+      const result = parser.getResult(true);
+      const ctx = contextFor(result);
+      await runAction(button.label, button.form, button.action, ctx, result);
+    }
     await flush(true);
     await park();
+  }
+
+  /** A click that changes the sheet's own state: the open tab, a radio item, a chip. */
+  function applyEffect(effect: ClickEffect): void {
+    if (effect.kind === "ui") {
+      ui = { ...ui, [effect.key]: effect.value };
+      return;
+    }
+    const currentValue = effect.target ? store.get(effect.target) : fieldValue(effect.form, effect.field);
+    let next = effect.value;
+    if (effect.toggle) {
+      const list = Array.isArray(currentValue) ? currentValue : currentValue == null || currentValue === "" ? [] : [currentValue];
+      next = list.includes(effect.value) ? list.filter((item) => item !== effect.value) : [...list, effect.value];
+    }
+    if (effect.target) store.set(effect.target, next);
+    else setFieldValue(effect.form, effect.componentType, effect.field, next);
+  }
+
+  /** As react-lang's getFieldValue: a form field is `{ value, componentType }` under its name, or under its form's. */
+  function fieldValue(form: string | undefined, name: string): unknown {
+    const scope = form ? store.get(form) : undefined;
+    const raw = form ? (scope && typeof scope === "object" && !Array.isArray(scope) ? (scope as Record<string, unknown>)[name] : undefined) : store.get(name);
+    return raw && typeof raw === "object" && !Array.isArray(raw) && "value" in raw ? (raw as { value: unknown }).value : raw;
+  }
+
+  /** As react-lang's setFieldValue. */
+  function setFieldValue(form: string | undefined, componentType: string | undefined, name: string, value: unknown): void {
+    const wrapped = { value, componentType };
+    if (!form) {
+      store.set(name, wrapped);
+      return;
+    }
+    const raw = store.get(form);
+    const data = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+    store.set(form, { ...data, [name]: wrapped });
   }
 
   async function onEdit(address: string, details?: { valueAfter?: unknown }): Promise<void> {
     const at = hit(address);
     if (!at || !lastOps) return;
     const binding = lastOps.find(
-      (op): op is BindingOp => op.kind === "binding" && op.row === at.row && op.col === at.col,
+      (op): op is BindingOp =>
+        op.kind === "binding" &&
+        (op.control === "table" && op.table
+          ? at.row >= op.table.row && at.row < op.table.row + op.table.ids.length && at.col >= op.table.col && at.col < op.table.col + op.table.keys.length
+          : op.row === at.row && op.col === at.col),
     );
     if (!binding) return;
-    const raw = details && "valueAfter" in details ? details.valueAfter : await readCell(binding.row, binding.col);
-    const next = coerce(store.get(binding.target), raw, binding);
-    if (Object.is(next, store.get(binding.target))) return;
-    store.set(binding.target, next);
+    const raw = details && "valueAfter" in details ? details.valueAfter : await readCell(at.row, at.col);
+    const previous = binding.target ? store.get(binding.target) : fieldValue(binding.form, binding.field);
+    const next = editedValue(previous, raw, binding, at);
+    if (Object.is(next, previous)) return;
+    if (binding.target) store.set(binding.target, next);
+    else setFieldValue(binding.form, binding.componentType, binding.field, next);
     await flush(true);
   }
 
@@ -389,65 +461,67 @@ export function createSession(host: ExcelHost, options: SessionOptions = {}): Se
     });
   }
 
-  async function runAction(action: unknown, ctx: EvaluationContext, result: ParseResult): Promise<void> {
-    const plan = action as ActionPlan | null;
-    if (!plan || !Array.isArray(plan.steps)) {
-      options.onAction?.({
-        type: "continue_conversation",
-        params: {},
-        humanFriendlyMessage: "",
-        formState: store.getSnapshot(),
-      });
-      return;
+  /** The fields an action reports: the form's own, or the whole store, as react-lang's getFormPayload. */
+  function formPayload(form?: string): Record<string, unknown> {
+    if (form) {
+      const raw = store.get(form);
+      if (raw && typeof raw === "object" && !Array.isArray(raw)) return { [form]: raw };
     }
-    for (const step of plan.steps) await runStep(step, ctx, result);
+    return store.getSnapshot();
   }
 
-  async function runStep(step: ActionStep, ctx: EvaluationContext, result: ParseResult): Promise<void> {
+  /**
+   * A button click, as react-lang's triggerAction: steps run in order, form state is read per step,
+   * a failed mutation stops the plan, and a button with no action continues the conversation with its label.
+   */
+  async function runAction(label: string, form: string | undefined, action: unknown, ctx: EvaluationContext, result: ParseResult): Promise<void> {
+    const emit = (event: Omit<ActionEvent, "formState" | "formName">) =>
+      options.onAction?.({ ...event, formState: formPayload(form), formName: form } as ActionEvent);
+    const plan = action as ActionPlan | null;
+    if (!plan || !Array.isArray(plan.steps)) {
+      emit({ type: "continue_conversation", params: {}, humanFriendlyMessage: label });
+      return;
+    }
+    for (const step of plan.steps) {
+      if (!(await runStep(step, ctx, result, emit))) return;
+    }
+  }
+
+  async function runStep(
+    step: ActionStep,
+    ctx: EvaluationContext,
+    result: ParseResult,
+    emit: (event: Omit<ActionEvent, "formState" | "formName">) => void,
+  ): Promise<boolean> {
     if (step.type === "set") {
       store.set(step.target, evaluate(step.valueAST, ctx));
-      return;
+      return true;
     }
     if (step.type === "reset") {
       const decls = result.stateDeclarations ?? {};
       for (const target of step.targets) store.set(target, decls[target] ?? null, { pristine: true });
-      return;
+      return true;
     }
     if (step.type === "open_url") {
-      options.onAction?.({
-        type: "open_url",
-        params: { url: step.url },
-        humanFriendlyMessage: "",
-        formState: store.getSnapshot(),
-      });
-      return;
+      emit({ type: "open_url", params: { url: step.url }, humanFriendlyMessage: "" });
+      return true;
     }
     if (step.type === "continue_conversation") {
-      options.onAction?.({
-        type: "continue_conversation",
-        params: step.context !== undefined ? { context: step.context } : {},
-        humanFriendlyMessage: step.message,
-        formState: store.getSnapshot(),
-      });
-      return;
+      emit({ type: "continue_conversation", params: step.context !== undefined ? { context: step.context } : {}, humanFriendlyMessage: step.message });
+      return true;
     }
     if (step.type === "custom_action") {
-      options.onAction?.({
-        type: step.name,
-        params: step.params,
-        humanFriendlyMessage: "",
-        formState: store.getSnapshot(),
-      });
-      return;
+      emit({ type: step.name, params: step.params, humanFriendlyMessage: "" });
+      return true;
     }
     if (step.type === "run" && step.refType === "mutation") {
       const found = result.mutationStatements.find((item) => item.statementId === step.statementId);
       const args = found?.argsAST ? evaluate(found.argsAST, ctx) : {};
       const record = args && typeof args === "object" ? (args as Record<string, unknown>) : {};
-      await queries.fireMutation(step.statementId, record);
-      return;
+      return (await queries.fireMutation(step.statementId, record)) !== false;
     }
     if (step.type === "run") queries.invalidate([step.statementId]);
+    return true;
   }
 
   return {
@@ -520,6 +594,7 @@ export function createSession(host: ExcelHost, options: SessionOptions = {}): Se
         return;
       }
       bindings.forEach((op, index) => {
+        if (!op.target || op.key !== undefined || op.control === "table") return;
         const next = coerce(store.get(op.target), shown.values[index], op);
         if (next !== "" && next != null) store.set(op.target, next);
       });
@@ -561,9 +636,14 @@ export function createSession(host: ExcelHost, options: SessionOptions = {}): Se
     handlerCount() {
       return ownHandles.length + sourceHandles.size;
     },
+    frame() {
+      return lastFrame;
+    },
+    state() {
+      return store.getSnapshot();
+    },
     errors() {
-      const schema = excelLibrary.toJSONSchema();
-      const names = Object.keys(schema.$defs ?? {});
+      const names = Object.keys((schema as { $defs?: object }).$defs ?? {});
       return [...enrichErrors(parser.getResult(ended).meta.errors, schema, names), ...(ended ? undeclaredState(source) : [])];
     },
     program() {
@@ -573,7 +653,7 @@ export function createSession(host: ExcelHost, options: SessionOptions = {}): Se
       const before = mergeStatements(source, "");
       source = mergeStatements(source, patch);
       const changed = changedStatements(before, source);
-      parser = createStreamingParser(excelLibrary.toJSONSchema(), excelLibrary.root);
+      parser = createStreamingParser(schema, library.root);
       parser.push(source, true);
       ended = true;
       await flush(true);
@@ -612,7 +692,53 @@ export function changedStatements(before: string, after: string): string[] {
   return names;
 }
 
+/**
+ * The new value after a person edited a bound cell: a checkbox's key in its record, a slider's
+ * first number, one end of a date range, a cell of an editable table, or the plain value.
+ */
+function editedValue(previous: unknown, raw: unknown, binding: BindingOp, at: { row: number; col: number }): unknown {
+  if (binding.control === "table" && binding.table) {
+    const rows = Array.isArray(previous) ? (previous as { id?: unknown; values?: unknown[] }[]) : [];
+    const r = at.row - binding.table.row;
+    const c = at.col - binding.table.col;
+    const kind = binding.table.keys[c];
+    const value = kind === "date-single" && typeof raw === "number" ? isoDate(raw) : kind === "number" && typeof raw !== "number" ? Number(raw) : raw;
+    const base = rows.length ? rows : binding.table.ids.map((id) => ({ id, values: [] as unknown[] }));
+    return base.map((entry, index) => {
+      if (index !== r) return entry;
+      const values = [...(entry.values ?? [])];
+      values[c] = value;
+      return { ...entry, values };
+    });
+  }
+  if (binding.control === "checkbox") {
+    const record = previous && typeof previous === "object" && !Array.isArray(previous) ? (previous as Record<string, unknown>) : {};
+    const checked = raw === true || String(raw).toUpperCase() === "TRUE";
+    return { ...record, [String(binding.key)]: checked };
+  }
+  if (binding.control === "date") {
+    const iso = typeof raw === "number" ? isoDate(raw) : String(raw ?? "");
+    if (typeof binding.key !== "number") return iso;
+    const list = Array.isArray(previous) ? [...previous] : [null, null];
+    list[binding.key] = iso;
+    return list;
+  }
+  if (binding.control === "number" && typeof binding.key === "number") {
+    const numeric = typeof raw === "number" ? raw : Number(String(raw).replaceAll(/[$,]/g, ""));
+    const list = Array.isArray(previous) ? [...previous] : [];
+    list[binding.key] = Number.isFinite(numeric) ? numeric : raw;
+    return list;
+  }
+  if (binding.control === "number") {
+    const numeric = typeof raw === "number" ? raw : Number(String(raw).replaceAll(/[$,]/g, ""));
+    return Number.isFinite(numeric) ? numeric : raw;
+  }
+  return coerce(previous, raw, binding);
+}
+
 function coerce(previous: unknown, raw: unknown, binding: BindingOp): unknown {
+  // A text field stays text: typing 42 into a search box is "42". A numeric default takes numbers.
+  if (typeof previous === "string" && typeof raw === "number" && binding.control === "input" && !/^\s*-?\d+(\.\d+)?\s*$/.test(previous)) return String(raw);
   if (binding.control === "select") {
     const label = String(raw ?? "");
     return binding.options?.find((option) => option.label === label)?.value ?? label;

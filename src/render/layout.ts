@@ -12,8 +12,10 @@ import {
   type TableOp,
 } from "./ops";
 import { deltaColor, humanize, isMoneyLabel, isPercentLabel, metricStyle, theme, type TagColor } from "./theme";
+import { OPENUI_PAINTERS } from "./openui-paint";
+import { PENDING, pendingHeight } from "./pending";
 
-interface El {
+export interface El {
   type: "element";
   typeName: string;
   statementId?: string;
@@ -37,14 +39,21 @@ const KNOWN = new Set([
   "Sheet",
 ]);
 
+/** Which component set the tree uses: the add-in's own, or the 82-component OpenUI default library. */
+export type LibraryKind = "excel" | "openui";
+
 export interface RenderOptions {
   /** Current `$` state. Bound inputs show these values. */
   state?: Record<string, unknown>;
   /** Number formats of source columns, by header, from the ranges the program reads. */
   formats?: Record<string, string>;
+  /** The component set. Defaults to the add-in's own (the spec fixture components plus Chart and Sheet). */
+  library?: LibraryKind;
+  /** Local view state: the open tab of each Tabs, the open items of each Accordion. */
+  ui?: Record<string, string>;
 }
 
-interface Ctx {
+export interface Ctx {
   ops: Op[];
   unknown: string[];
   anchors: Record<string, Anchor>;
@@ -53,19 +62,23 @@ interface Ctx {
   form?: string;
   state: Record<string, unknown>;
   formats: Record<string, string>;
+  library: LibraryKind;
+  ui: Record<string, string>;
+  /** Heights of placeholders for references that have not streamed yet, by statement name. */
+  pending: Record<string, number>;
 }
 
-function isEl(value: unknown): value is El {
+export function isEl(value: unknown): value is El {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const node = value as El;
   return node.type === "element" && typeof node.typeName === "string" && !!node.props;
 }
 
-function list(value: unknown): unknown[] {
+export function list(value: unknown): unknown[] {
   return Array.isArray(value) ? value : [];
 }
 
-function text(value: unknown): string {
+export function text(value: unknown): string {
   if (value == null) return "";
   if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
     return String(value);
@@ -73,17 +86,17 @@ function text(value: unknown): string {
   return "";
 }
 
-function num(value: unknown): number | null {
+export function num(value: unknown): number | null {
   if (typeof value === "number" && Number.isFinite(value)) return value;
   if (typeof value === "string" && value.trim() && Number.isFinite(Number(value))) return Number(value);
   return null;
 }
 
-function font(partial: FontStyle): FontStyle {
+export function font(partial: FontStyle): FontStyle {
   return { name: theme.font, ...partial };
 }
 
-function cell(op: CellOp, ctx: Ctx): void {
+export function cell(op: CellOp, ctx: Ctx): void {
   ctx.ops.push(op);
 }
 
@@ -106,7 +119,7 @@ function assignIds(node: unknown, path: string, ids: WeakMap<object, string>): v
   }
 }
 
-function idOf(node: El, ctx: Ctx): string | undefined {
+export function idOf(node: El, ctx: Ctx): string | undefined {
   return node.statementId || ctx.ids.get(node);
 }
 
@@ -146,21 +159,28 @@ function intrinsic(node: unknown): number {
   }
 }
 
-function placeholder(row: number, col: number, cols: number, ctx: Ctx): number {
+export function placeholder(row: number, col: number, cols: number, ctx: Ctx, rows = 1, label = "…"): number {
   cell(
     {
       kind: "cell",
       row,
       col,
-      value: "…",
+      value: label,
       fill: theme.colors.placeholder,
       font: font({ color: theme.colors.placeholderInk, italic: true, size: theme.size.body }),
       align: "left",
     },
     ctx,
   );
-  if (cols > 1) ctx.ops.push({ kind: "merge", row, col, rows: 1, cols });
-  return 1;
+  if (cols > 1 || rows > 1) ctx.ops.push({ kind: "merge", row, col, rows, cols });
+  return rows;
+}
+
+/** A reference that has not streamed yet: a grey block as tall as what it will most likely be. */
+function paintPending(node: El, row: number, col: number, cols: number, ctx: Ctx): number {
+  const name = text(node.props.name) || node.statementId || "";
+  const rows = ctx.pending[name] ?? pendingHeight(name, ctx.library);
+  return placeholder(row, col, cols, ctx, rows, "…");
 }
 
 /** How wide a lone control may get in a column, so a button or an input is not twelve columns wide. */
@@ -174,7 +194,7 @@ function isChart(node: unknown): boolean {
   return isEl(node) && node.typeName === "Chart";
 }
 
-function layoutColumn(children: unknown[], row: number, col: number, cols: number, ctx: Ctx): number {
+export function layoutColumn(children: unknown[], row: number, col: number, cols: number, ctx: Ctx, gap: number = theme.gap): number {
   let y = row;
   for (let i = 0; i < children.length; i++) {
     let height: number;
@@ -187,13 +207,13 @@ function layoutColumn(children: unknown[], row: number, col: number, cols: numbe
       height = paint(children[i], y, col, columnWidth(children[i], cols), ctx);
     }
     y += height;
-    if (i < children.length - 1 && height > 0) y += theme.gap;
+    if (i < children.length - 1 && height > 0) y += gap;
   }
   return y - row;
 }
 
-function layoutRow(children: unknown[], row: number, col: number, cols: number, ctx: Ctx): number {
-  const slot = slotWidth(children[0], cols);
+export function layoutRow(children: unknown[], row: number, col: number, cols: number, ctx: Ctx, width?: number): number {
+  const slot = width ?? slotWidth(children[0], cols);
   let x = col;
   let y = row;
   let band = 0;
@@ -213,14 +233,16 @@ function layoutRow(children: unknown[], row: number, col: number, cols: number, 
   return used + band;
 }
 
-function paint(node: unknown, row: number, col: number, cols: number, ctx: Ctx): number {
+export function paint(node: unknown, row: number, col: number, cols: number, ctx: Ctx): number {
   if (node == null) return placeholder(row, col, cols, ctx);
   if (!isEl(node)) return placeholder(row, col, cols, ctx);
-  if (!KNOWN.has(node.typeName)) {
+  if (node.typeName === PENDING) return paintPending(node, row, col, cols, ctx);
+  const painter = ctx.library === "openui" ? OPENUI_PAINTERS[node.typeName] : KNOWN.has(node.typeName) ? paintKnown : undefined;
+  if (!painter) {
     ctx.unknown.push(node.typeName);
     return placeholder(row, col, cols, ctx);
   }
-  const height = paintKnown(node, row, col, cols, ctx);
+  const height = painter(node, row, col, cols, ctx);
   paintAnchor(node, row, col, cols, height, ctx);
   return height;
 }
@@ -295,7 +317,7 @@ function paintSheet(node: El, row: number, col: number, cols: number, ctx: Ctx):
 }
 
 /** The rightmost column the ops use, so a container can be as wide as its content. */
-function extent(ops: Op[], col: number): number {
+export function extent(ops: Op[], col: number): number {
   let right = col;
   for (const op of ops) {
     if (op.kind === "cell") right = Math.max(right, op.col + 1);
@@ -496,14 +518,24 @@ function paintButton(node: El, row: number, col: number, cols: number, ctx: Ctx)
       cols,
       label,
       action: node.props.action ?? node.props.share ?? null,
+      form: ctx.form,
     });
   }
   return 1;
 }
 
-function boundValue(value: unknown, ctx: Ctx): unknown {
-  if (!isReactiveAssign(value)) return value;
-  return ctx.state[value.target];
+/**
+ * What a control shows: its `$variable`, else the value a person gave the form field (stored as
+ * `{ value, componentType }` under the field name, or under the form's name), else the prop.
+ */
+export function boundValue(value: unknown, ctx: Ctx, field?: string): unknown {
+  if (isReactiveAssign(value)) return ctx.state[value.target];
+  if (field) {
+    const scope = ctx.form ? ctx.state[ctx.form] : ctx.state;
+    const stored = scope && typeof scope === "object" ? (scope as Record<string, unknown>)[field] : undefined;
+    if (stored && typeof stored === "object" && !Array.isArray(stored) && "value" in stored) return (stored as { value: unknown }).value;
+  }
+  return value;
 }
 
 function paintInput(node: El, row: number, col: number, cols: number, ctx: Ctx): number {
@@ -518,7 +550,7 @@ function paintInput(node: El, row: number, col: number, cols: number, ctx: Ctx):
     },
     ctx,
   );
-  const raw = boundValue(node.props.value, ctx);
+  const raw = boundValue(node.props.value, ctx, field);
   const empty = raw == null || raw === "";
   const shown = empty ? text(node.props.placeholder) : raw;
   const asNumber = num(shown);
@@ -592,7 +624,7 @@ function paintSelect(node: El, row: number, col: number, cols: number, ctx: Ctx)
     },
     ctx,
   );
-  const current = text(boundValue(node.props.value, ctx));
+  const current = text(boundValue(node.props.value, ctx, field));
   const match = options.find((option) => option.value === current);
   cell(
     {
@@ -624,30 +656,40 @@ function caption(name: string): string {
   return humanize(name);
 }
 
-function rememberBinding(
+/**
+ * Remember which cell edits which value: a bound `$variable`, or else the form field named by the
+ * control (the spec's test Input records `componentType: "input"`).
+ */
+export function rememberBinding(
   node: El,
   row: number,
   col: number,
   control: BindingOp["control"],
   ctx: Ctx,
   options?: { value: string; label: string }[],
+  extra: Partial<BindingOp> = {},
 ): void {
   const id = idOf(node, ctx);
-  if (!id || !isReactiveAssign(node.props.value)) return;
+  const field = text(node.props.name);
+  if (!id) return;
+  const bound = isReactiveAssign(node.props.value) ? node.props.value.target : null;
+  if (!bound && !field) return;
   ctx.ops.push({
     kind: "binding",
     statementId: id,
     row,
     col,
-    target: node.props.value.target,
-    field: text(node.props.name),
+    target: bound,
+    field,
     form: ctx.form,
     control,
+    ...(bound ? {} : { componentType: control === "input" && ctx.library === "excel" ? "input" : undefined }),
     options,
+    ...extra,
   });
 }
 
-function scalar(value: unknown): string | number | boolean | null {
+export function scalar(value: unknown): string | number | boolean | null {
   if (value == null) return null;
   if (typeof value === "number" && Number.isFinite(value)) return value;
   if (typeof value === "boolean" || typeof value === "string") return value;
@@ -655,7 +697,7 @@ function scalar(value: unknown): string | number | boolean | null {
   return String(value);
 }
 
-function paintTable(node: El, row: number, col: number, _cols: number, ctx: Ctx): number {
+export function paintTable(node: El, row: number, col: number, _cols: number, ctx: Ctx): number {
   const columns = list(node.props.columns).flatMap((item) => {
     if (!isEl(item) || item.typeName !== "Col") {
       if (isEl(item) && !KNOWN.has(item.typeName)) ctx.unknown.push(item.typeName);
@@ -676,11 +718,55 @@ function paintTable(node: El, row: number, col: number, _cols: number, ctx: Ctx)
   const name = tableName(idOf(node, ctx));
   const table: TableOp = { kind: "table", name, row, col, headers, rows, totals, formats, summary };
   ctx.ops.push(table);
+  tableRules(table, columns.map((column) => column.data), ctx);
   return 1 + rows.length + (totals ? 1 : 0);
 }
 
+const STATUS_TONES: [RegExp, keyof typeof theme.colors.tone][] = [
+  [/^(done|complete|completed|paid|active|approved|shipped|delivered|in stock|ok|yes|pass|passed|won|open|on track|healthy|available|resolved)$/i, "success"],
+  [/^(blocked|failed|fail|overdue|late|cancelled|canceled|rejected|lost|no|out of stock|critical|high|urgent|at risk|down|closed lost)$/i, "danger"],
+  [/^(pending|in progress|review|in review|waiting|on hold|medium|draft|planned|scheduled|low stock|warning|paused)$/i, "warning"],
+  [/^(new|todo|to do|not started|low|backlog|idea|info|queued)$/i, "info"],
+];
+
+/**
+ * Conditional formats on a table's body, so they follow edits: a data bar on a progress or percent
+ * column, and a badge color for each status word in a column of a few repeated words.
+ */
+function tableRules(table: TableOp, data: (string | number | boolean | null)[][], ctx: Ctx): void {
+  const body = table.rows.length;
+  if (body === 0) return;
+  table.headers.forEach((header, index) => {
+    const values = data[index] ?? [];
+    const numbers = values.filter((value): value is number => typeof value === "number");
+    if (numbers.length === body && /progress|complete|completion|%|percent|done|utili[sz]ation|score/i.test(header)) {
+      const max = Math.max(...numbers) <= 1 ? 1 : 100;
+      if (Math.min(...numbers) >= 0 && Math.max(...numbers) <= max) {
+        ctx.ops.push({ kind: "cond", row: table.row + 1, col: table.col + index, rows: body, cols: 1, rule: { type: "dataBar", color: theme.colors.accent, min: 0, max } });
+      }
+      return;
+    }
+    const words = values.filter((value): value is string => typeof value === "string" && value.trim() !== "");
+    if (words.length !== body || body < 2) return;
+    const distinct = [...new Set(words)];
+    const tones = distinct.map((word) => STATUS_TONES.find(([pattern]) => pattern.test(word.trim()))?.[1]);
+    if (distinct.length > 6 || tones.filter(Boolean).length < Math.max(1, Math.ceil(distinct.length / 2))) return;
+    distinct.forEach((word, at) => {
+      const tone = theme.colors.tone[tones[at] ?? "neutral"];
+      ctx.ops.push({
+        kind: "cond",
+        row: table.row + 1,
+        col: table.col + index,
+        rows: body,
+        cols: 1,
+        rule: { type: "equals", text: word, fill: tone.fill, ink: tone.ink },
+      });
+    });
+  });
+}
+
 /** The source column's own number format, when the label names a column of a range the program reads. */
-function sourceFormat(label: string, ctx: Ctx): string | null {
+export function sourceFormat(label: string, ctx: Ctx): string | null {
   const key = label.toLowerCase().replace(/[\s_]+/g, "");
   return ctx.formats[key] ?? null;
 }
@@ -700,7 +786,7 @@ function isNonAdditive(label: string): boolean {
  * Money gets $, rates get %, but a fraction below 1 is only a percent when the label says so.
  * Counts and amounts sum; prices, rates, levels and balances do not. Ids and years get neither.
  */
-function columnKind(
+export function columnKind(
   label: string,
   data: (string | number | boolean | null)[],
   source: string | null = null,
@@ -719,7 +805,7 @@ function columnKind(
   return { format: fractional ? "#,##0.00" : "#,##0", summary };
 }
 
-function tableName(id: string | undefined): string {
+export function tableName(id: string | undefined): string {
   const raw = (id || "table").replace(/[^A-Za-z0-9_]/g, "_");
   const base = raw || "table";
   return `OpenUI_${base}`;
@@ -749,7 +835,7 @@ function paintChart(node: El, row: number, col: number, cols: number, ctx: Ctx):
 }
 
 /** A pie with "West" twice draws two West slices. Sum repeated labels into one slice. */
-function oneSlicePerLabel(labels: string[], series: ChartOp["series"]): { labels: string[]; series: ChartOp["series"] } {
+export function oneSlicePerLabel(labels: string[], series: ChartOp["series"]): { labels: string[]; series: ChartOp["series"] } {
   if (new Set(labels).size === labels.length) return { labels, series };
   const order = [...new Set(labels)];
   return {
@@ -763,11 +849,11 @@ function oneSlicePerLabel(labels: string[], series: ChartOp["series"]): { labels
   };
 }
 
-function isChartType(value: unknown): value is ChartOp["chartType"] {
+function isChartType(value: unknown): value is "bar" | "column" | "line" | "area" | "pie" | "donut" {
   return value === "bar" || value === "column" || value === "line" || value === "area" || value === "pie" || value === "donut";
 }
 
-function seriesOf(value: unknown, fallback: string): ChartOp["series"] {
+export function seriesOf(value: unknown, fallback: string): ChartOp["series"] {
   if (!Array.isArray(value)) return [];
   if (value.every((item) => typeof item === "number")) {
     return [{ name: fallback, values: value as number[] }];
@@ -784,7 +870,7 @@ function seriesOf(value: unknown, fallback: string): ChartOp["series"] {
 }
 
 /** Rough width of a cell's text in points at the theme's body size. */
-function textWidth(value: string | number | boolean | null, format: string | null, bold = false): number {
+export function textWidth(value: string | number | boolean | null, format: string | null, bold = false): number {
   let shown: string;
   if (typeof value === "number") {
     const money = format?.includes("$") ? "$" : "";
@@ -823,7 +909,17 @@ function columnWidths(ops: Op[]): number[] {
 export function renderTree(root: unknown, options: RenderOptions = {}): RenderResult {
   const ids = new WeakMap<object, string>();
   assignIds(root, "root", ids);
-  const ctx: Ctx = { ops: [], unknown: [], anchors: {}, ids, state: options.state ?? {}, formats: normalizeFormats(options.formats) };
+  const ctx: Ctx = {
+    ops: [],
+    unknown: [],
+    anchors: {},
+    ids,
+    state: options.state ?? {},
+    formats: normalizeFormats(options.formats),
+    library: options.library ?? "excel",
+    ui: options.ui ?? {},
+    pending: {},
+  };
   const columns: ColumnsOp = { kind: "columns", widths: Array.from({ length: theme.cols }, (): number => theme.colWidth) };
   ctx.ops.push(columns);
   ctx.ops.push({ kind: "gridlines", hide: true });

@@ -26,6 +26,14 @@ export const theme = {
       green: { fill: "#E5F4EC", ink: "#1F7A4D" },
       red: { fill: "#FDECEC", ink: "#B42318" },
     },
+    /** Callouts, tags and badges by variant, as fill and ink. */
+    tone: {
+      neutral: { fill: "#E7ECF1", ink: "#3D4754" },
+      info: { fill: "#E6EEF8", ink: "#2B5AA0" },
+      success: { fill: "#E5F4EC", ink: "#1F7A4D" },
+      warning: { fill: "#FDF3DC", ink: "#8A5A00" },
+      danger: { fill: "#FDECEC", ink: "#B42318" },
+    },
     /** Chart series, in order. The first is the accent, so a one-series chart is not Excel blue. Eight distinct hues. */
     series: ["#0E6B67", "#C4A35A", "#3B6FB6", "#B4532A", "#6B4FA0", "#2E8B57", "#C2417A", "#5E6A78"],
   },
@@ -40,6 +48,14 @@ export const theme = {
 } as const;
 
 export type TagColor = keyof typeof theme.colors.tag;
+export type Tone = keyof typeof theme.colors.tone;
+
+/** "error" and "destructive" read as danger, anything unknown as neutral. */
+export function toneOf(variant: unknown): Tone {
+  const key = String(variant ?? "").toLowerCase();
+  if (key === "error" || key === "destructive") return "danger";
+  return key in theme.colors.tone ? (key as Tone) : "neutral";
+}
 
 /** A rate or a share: shown with a % sign. */
 export function isPercentLabel(label: string): boolean {

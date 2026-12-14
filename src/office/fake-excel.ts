@@ -1,5 +1,5 @@
-import type { ChangedArgs, ExcelChart, ExcelContext, ExcelHost, ExcelRange, ExcelSelection, ExcelSheet, ExcelTable } from "./types";
-import type { CellSnapshot, ChartSnapshot, SheetSnapshot } from "../render/snapshot";
+import type { ChangedArgs, ExcelChart, ExcelConditionalFormat, ExcelContext, ExcelHost, ExcelRange, ExcelSelection, ExcelSheet, ExcelTable } from "./types";
+import type { CellSnapshot, ChartSnapshot, CondRule, SheetSnapshot } from "../render/snapshot";
 import { qualify, toA1 } from "../render/address";
 import { evaluateFormula, type CalcBook } from "./calc";
 
@@ -23,6 +23,12 @@ interface Cell {
   mergeRows: number;
   mergeCols: number;
   hidden: boolean;
+  strike: boolean;
+  link: string | null;
+  note: string | null;
+  control: string | null;
+  rule: string | null;
+  cond: CondRule[];
 }
 
 type ChartData = ChartSnapshot;
@@ -92,7 +98,7 @@ export interface FakeExcel extends ExcelHost {
    * (numbers, percentages, TRUE/FALSE, a leading = for a formula), dependent formulas recalculate,
    * and onChanged fires with triggerSource "Unknown".
    */
-  edit(sheet: string, row: number, col: number, typed: string): void;
+  edit(sheet: string, row: number, col: number, typed: string): boolean;
   /** The formula of a cell, or null. */
   formula(sheet: string, row: number, col: number): string | null;
   /** Workbook events: activated, selection, deleted. Returns a function that unsubscribes. */
@@ -119,11 +125,29 @@ const blank = (): Cell => ({
   mergeRows: 1,
   mergeCols: 1,
   hidden: false,
+  strike: false,
+  link: null,
+  note: null,
+  control: null,
+  rule: null,
+  cond: [],
 });
 
-export function createFakeExcel(options?: { excelApi18?: boolean }): FakeExcel {
+/** "1.18" > "1.8": requirement-set versions compare by their minor number. */
+function versionAtMost(version: string, max: string): boolean {
+  const [a, b] = version.split(".").map(Number);
+  const [c, d] = max.split(".").map(Number);
+  return a < c || (a === c && (b || 0) <= (d || 0));
+}
+
+/**
+ * `api` is the highest ExcelApi requirement set this workbook reports (default "1.18", like current
+ * Excel on the web). `excelApi18: false` reports none at all, like a host that predates them.
+ */
+export function createFakeExcel(options?: { excelApi18?: boolean; api?: string }): FakeExcel {
   const sheets = new Map<string, SheetData>();
   const excelApi18 = options?.excelApi18 !== false;
+  const api = options?.api ?? "1.18";
   let syncCount = 0;
   let active = "Sheet1";
   let nextId = 1;
@@ -205,6 +229,17 @@ export function createFakeExcel(options?: { excelApi18?: boolean }): FakeExcel {
     return null;
   }
 
+  /** A note or comment by a qualified address such as 'OpenUI 1'!B4. */
+  function noteAt(address: string, content: string | null): void {
+    const bang = address.lastIndexOf("!");
+    const name = address.slice(0, bang).replace(/^'|'$/g, "").replaceAll("''", "'");
+    const parsed = /^([A-Z]+)(\d+)$/.exec(address.slice(bang + 1));
+    const sheet = byKey(name);
+    if (!sheet || !parsed) throw new Error(`InvalidArgument: ${address}`);
+    const col = parsed[1].split("").reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0) - 1;
+    cell(sheet, Number(parsed[2]) - 1, col).note = content;
+  }
+
   function cell(sheet: SheetData, row: number, col: number): Cell {
     const key = `${row},${col}`;
     let found = sheet.cells.get(key);
@@ -252,6 +287,14 @@ export function createFakeExcel(options?: { excelApi18?: boolean }): FakeExcel {
       },
       workbook: {
         getSelectedRange: () => selectedRange(ctx),
+        comments: {
+          add(address: string, content: string) {
+            ctx.queue(() => noteAt(address, content));
+          },
+          getItemByCell(address: string) {
+            return { delete: () => ctx.queue(() => noteAt(address, null)) };
+          },
+        },
         worksheets: {
           items: [] as ExcelSheet[],
           load(properties: string) {
@@ -304,6 +347,21 @@ export function createFakeExcel(options?: { excelApi18?: boolean }): FakeExcel {
         });
       },
       getRangeByIndexes: (row, col, rowCount, colCount) => range(data, ctx, row, col, rowCount, colCount),
+      notes: {
+        add(where: string | ExcelRange, content: string) {
+          ctx.queue(() => {
+            if (!data) return;
+            if (typeof where === "string") noteAt(where, content);
+            else {
+              const box = where as unknown as { row: number; col: number };
+              cell(data, box.row, box.col).note = content;
+            }
+          });
+        },
+        getItem(key: string) {
+          return { delete: () => ctx.queue(() => noteAt(key, null)) };
+        },
+      },
       tables: {
         add: (source, hasHeaders) => addTable(data, ctx, source, hasHeaders),
         getItem: (name) => tableHandle(data, ctx, name),
@@ -398,7 +456,7 @@ export function createFakeExcel(options?: { excelApi18?: boolean }): FakeExcel {
     get active() {
       return active;
     },
-    supports: (set, version) => excelApi18 && set === "ExcelApi" && Number(version) <= 1.8,
+    supports: (set, version) => excelApi18 && set === "ExcelApi" && versionAtMost(version, api),
     run: async (batch) => batch(createContext()),
     async release(handles) {
       for (const item of handles) item.remove();
@@ -438,6 +496,8 @@ export function createFakeExcel(options?: { excelApi18?: boolean }): FakeExcel {
       const sheet = ensure(name);
       const target = cell(sheet, row, col);
       const entry = readTyped(typed);
+      // Like Excel's Stop alert: a value the cell's validation refuses is not entered.
+      if (!entry.formula && !accepts(target, entry.value)) return false;
       target.formula = entry.formula;
       target.value = entry.formula ? (evaluateFormula(entry.formula, book, name) ?? null) : entry.value;
       if (entry.numFmt && (!target.numFmt || target.numFmt === "General")) target.numFmt = entry.numFmt;
@@ -445,6 +505,7 @@ export function createFakeExcel(options?: { excelApi18?: boolean }): FakeExcel {
       notify();
       const address = toA1(row, col);
       for (const handler of [...sheet.changed]) handler(address, target.value, "Unknown");
+      return true;
     },
     formula: (name, row, col) => sheets.get(name)?.cells.get(`${row},${col}`)?.formula ?? null,
     on(listener) {
@@ -495,12 +556,43 @@ const rangeSheet = new WeakMap<object, SheetData>();
 /** The workbook a sheet belongs to, for formulas that read other sheets. */
 const books = new WeakMap<SheetData, CalcBook>();
 
+/** Whether a cell's data validation lets a typed value in. Custom formulas are not checked here. */
+function accepts(target: Cell, value: Cell["value"]): boolean {
+  if (value == null || value === "") return true;
+  if (target.validation != null && target.validation !== "") {
+    const options = target.validation.split(",");
+    return options.includes(String(value)) || (typeof value === "boolean" && options.includes(String(value).toUpperCase()));
+  }
+  if (!target.rule) return true;
+  const rule = JSON.parse(target.rule) as Record<string, { formula1?: unknown; formula2?: unknown; operator?: string }>;
+  const [kind, spec] = Object.entries(rule)[0] ?? [];
+  if (!kind || !spec) return true;
+  const within = (n: number) => {
+    const a = Number(spec.formula1);
+    const b = Number(spec.formula2);
+    if (spec.operator === "Between") return n >= a && n <= b;
+    if (spec.operator === "GreaterThanOrEqualTo") return n >= a;
+    if (spec.operator === "LessThanOrEqualTo") return n <= a;
+    return true;
+  };
+  if (kind === "decimal") return typeof value === "number" && within(value);
+  if (kind === "wholeNumber") return typeof value === "number" && Number.isInteger(value) && within(value);
+  if (kind === "date") return typeof value === "number";
+  if (kind === "textLength") return within(String(value).length);
+  return true;
+}
+
 /** What Excel makes of text typed into a cell. */
 export function readTyped(typed: string): { value: Cell["value"]; formula: string | null; numFmt?: string } {
   const text = typed.trim();
   if (text === "") return { value: null, formula: null };
   if (text.startsWith("=") && text.length > 1) return { value: null, formula: text };
   if (/^(true|false)$/i.test(text)) return { value: /^true$/i.test(text), formula: null };
+  const iso = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(text);
+  if (iso) {
+    const serial = Math.round((Date.UTC(Number(iso[1]), Number(iso[2]) - 1, Number(iso[3])) - Date.UTC(1899, 11, 30)) / 86400000);
+    return { value: serial, formula: null, numFmt: "yyyy-mm-dd" };
+  }
   const percent = /^([+-]?[\d,]*\.?\d+)\s*%$/.exec(text);
   if (percent && Number.isFinite(Number(percent[1].replaceAll(",", "")))) {
     return { value: Number(percent[1].replaceAll(",", "")) / 100, formula: null, numFmt: "0%" };
@@ -588,6 +680,11 @@ function range(
             item.name = value;
           });
         },
+        set strikethrough(value: boolean) {
+          write((item) => {
+            item.strike = value;
+          });
+        },
       },
       set horizontalAlignment(value: string) {
         write((item) => {
@@ -640,14 +737,86 @@ function range(
       },
     },
     dataValidation: {
-      set rule(value: { list?: { source: string } } | null) {
+      set rule(value: Record<string, unknown> | null) {
         write((item) => {
-          item.validation = value?.list?.source ?? null;
+          const list = (value?.list as { source?: string } | undefined)?.source;
+          item.validation = list ?? null;
+          item.rule = value && !list ? JSON.stringify(value) : null;
         });
+      },
+      set errorAlert(_value: unknown) {
+        // Excel shows it when a typed value is refused. Nothing to keep here.
       },
       clear() {
         write((item) => {
           item.validation = null;
+          item.rule = null;
+        });
+      },
+    },
+    set hyperlink(value: { address?: string }) {
+      write((item) => {
+        item.link = value.address ?? null;
+      });
+    },
+    set control(value: { type: string }) {
+      write((item) => {
+        item.control = value.type === "Empty" ? null : value.type;
+      });
+    },
+    conditionalFormats: {
+      add(type: string): ExcelConditionalFormat {
+        const rule: Record<string, unknown> = {};
+        const commit = () =>
+          write((item) => {
+            const built = type === "DataBar"
+              ? ({ type: "dataBar", color: String(rule.color ?? ""), min: Number(rule.min ?? 0), max: Number(rule.max ?? 1) } as CondRule)
+              : ({ type: "equals", text: String(rule.text ?? ""), fill: String(rule.fill ?? ""), ink: String(rule.ink ?? "") } as CondRule);
+            item.cond = [...item.cond.filter((entry) => JSON.stringify(entry) !== JSON.stringify(built)), built];
+          });
+        // The job runs at sync, after every setting below has landed in `rule`.
+        commit();
+        return {
+          dataBar: {
+            barDirection: "",
+            showDataBarOnly: false,
+            positiveFormat: {
+              set fillColor(value: string) {
+                rule.color = value;
+              },
+              gradientFill: false,
+              borderColor: "",
+            } as unknown as ExcelConditionalFormat["dataBar"]["positiveFormat"],
+            set lowerBoundRule(value: { formula?: string }) {
+              rule.min = Number(value.formula);
+            },
+            set upperBoundRule(value: { formula?: string }) {
+              rule.max = Number(value.formula);
+            },
+          } as unknown as ExcelConditionalFormat["dataBar"],
+          cellValue: {
+            format: {
+              fill: {
+                set color(value: string) {
+                  rule.fill = value;
+                },
+              },
+              font: {
+                set color(value: string) {
+                  rule.ink = value;
+                },
+                bold: false,
+              },
+            },
+            set rule(value: { formula1: string }) {
+              rule.text = value.formula1.replace(/^="|"$/g, "").replaceAll('""', '"');
+            },
+          } as unknown as ExcelConditionalFormat["cellValue"],
+        };
+      },
+      clearAll() {
+        write((item) => {
+          item.cond = [];
         });
       },
     },
@@ -676,7 +845,13 @@ function range(
         item.mergeCols = 1;
       });
     },
-    clear() {
+    clear(applyTo?: string) {
+      if (applyTo === "Hyperlinks") {
+        write((item) => {
+          item.link = null;
+        });
+        return;
+      }
       ctx.queue(() => {
         if (!data) return;
         if (rowCount * colCount > 4000) {
@@ -1000,7 +1175,8 @@ function readSource(chart: ChartData, box: ChartSource): void {
     const values: number[] = [];
     for (let r = 1; r < box.rowCount; r++) {
       const value = peek(sheet, box.row + r, box.col + c)?.value ?? null;
-      values.push(typeof value === "number" ? value : Number(value) || 0);
+      // A blank is a gap, as Excel plots it; the renderer only leaves blanks for missing points.
+      values.push(typeof value === "number" ? value : value === null || value === "" ? Number.NaN : Number(value) || 0);
       if (c === 1) labels.push(String(peek(sheet, box.row + r, box.col)?.value ?? ""));
     }
     // The value axis takes the source number format, as Excel's "linked to source" does.
@@ -1094,12 +1270,26 @@ function chartApi(ctx: Queue, find: () => ChartData | null): ExcelChart {
         set tickLabelPosition(_value: string) {
           axis("tickLabelPosition", () => {});
         },
+        title: {
+          set text(value: string) {
+            axis("title", (chart) => {
+              chart.xTitle = value;
+            });
+          },
+        },
       },
       valueAxis: {
         set minimum(value: number) {
           axis("minimum", (chart) => {
             chart.minimum = value;
           });
+        },
+        title: {
+          set text(value: string) {
+            axis("title", (chart) => {
+              chart.yTitle = value;
+            });
+          },
         },
       },
     },
@@ -1116,7 +1306,21 @@ function chartApi(ctx: Queue, find: () => ChartData | null): ExcelChart {
     },
     series: {
       getItemAt(index: number) {
+        const markers = (value: string) =>
+          later((chart) => {
+            chart.colors = chart.colors ?? [];
+            chart.colors[index] = value;
+          });
         return {
+          set smooth(value: boolean) {
+            later((chart) => {
+              chart.smooth = value;
+            });
+          },
+          set markerBackgroundColor(value: string) {
+            markers(value);
+          },
+          set markerForegroundColor(_value: string) {},
           points: {
             getItemAt(point: number) {
               return {
@@ -1187,7 +1391,7 @@ function snap(sheet: SheetData): SheetSnapshot {
     const [row, col] = key.split(",").map(Number);
     rows = Math.max(rows, row + item.mergeRows);
     cols = Math.max(cols, col + item.mergeCols);
-    const marked = item.value != null || item.fill || item.formula || item.hidden || item.validation || Object.keys(item.borders).length > 0;
+    const marked = item.value != null || item.fill || item.formula || item.hidden || item.validation || item.rule || item.control || item.note || item.link || item.cond.length > 0 || Object.keys(item.borders).length > 0;
     if (!marked) continue;
     cells.push({
       row,
@@ -1210,6 +1414,12 @@ function snap(sheet: SheetData): SheetSnapshot {
       hidden: item.hidden,
       font: item.name,
       wrap: item.wrap,
+      ...(item.strike ? { strike: true } : {}),
+      ...(item.link ? { link: item.link } : {}),
+      ...(item.note ? { note: item.note } : {}),
+      ...(item.control ? { control: item.control } : {}),
+      ...(item.rule ? { rule: item.rule } : {}),
+      ...(item.cond.length ? { cond: item.cond.map((rule) => ({ ...rule })) } : {}),
     });
   }
   for (const chart of sheet.charts) {

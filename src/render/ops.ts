@@ -4,6 +4,8 @@ export interface FontStyle {
   bold?: boolean;
   italic?: boolean;
   color?: string;
+  /** Struck through, as a previous price. */
+  strike?: boolean;
 }
 
 export interface CellOp {
@@ -67,6 +69,7 @@ export interface TableOp {
 
 export interface ChartSeries {
   name: string;
+  /** One value per label. NaN is a gap: a scatter series has no point at that x. */
   values: number[];
   formulas?: (string | null)[];
   /** Number format for the values and the value axis, when the data says what they are. */
@@ -76,7 +79,7 @@ export interface ChartSeries {
 export interface ChartOp {
   kind: "chart";
   id: string;
-  chartType: "bar" | "column" | "line" | "area" | "pie" | "donut";
+  chartType: ChartType;
   title: string;
   row: number;
   col: number;
@@ -84,13 +87,83 @@ export interface ChartOp {
   cols: number;
   labels: string[];
   series: ChartSeries[];
+  /** Line charts drawn as curves (LineChart "natural"). */
+  smooth?: boolean;
+  /** Axis titles (xLabel, yLabel). */
+  xTitle?: string;
+  yTitle?: string;
 }
+
+/**
+ * Excel chart types the renderer draws. A scatter chart's labels are its x values, as numbers in
+ * text; every series has a value (or NaN) at each x.
+ */
+export type ChartType =
+  | "bar"
+  | "barStacked"
+  | "column"
+  | "columnStacked"
+  | "line"
+  | "area"
+  | "areaStacked"
+  | "pie"
+  | "donut"
+  | "radar"
+  | "scatter";
+
+/** A rule Excel's data validation checks when a person types into the cell. */
+export type ValidationRule =
+  | { kind: "number"; min?: number; max?: number; integer?: boolean }
+  | { kind: "date" }
+  | { kind: "length"; min?: number; max?: number }
+  /** A formula over the cell itself, written with `{cell}` for its address, such as ISNUMBER(SEARCH("@",{cell})). */
+  | { kind: "custom"; formula: string };
 
 export interface ValidationOp {
   kind: "validation";
   row: number;
   col: number;
-  list: string[];
+  /** An in-cell dropdown of these values. */
+  list?: string[];
+  rule?: ValidationRule;
+  /** Shown when Excel rejects what was typed. */
+  message?: string;
+}
+
+/** A cell that opens a URL: Range.hyperlink. */
+export interface LinkOp {
+  kind: "link";
+  row: number;
+  col: number;
+  url: string;
+  text: string;
+}
+
+/** A cell note (ExcelApi 1.18), or a comment where notes are not available. */
+export interface NoteOp {
+  kind: "note";
+  row: number;
+  col: number;
+  text: string;
+}
+
+/** A TRUE/FALSE cell drawn as Excel's in-cell checkbox (ExcelApi 1.18), else TRUE/FALSE with a rule. */
+export interface CheckboxOp {
+  kind: "checkbox";
+  row: number;
+  col: number;
+}
+
+/** Conditional formatting over a range, so the look follows the value when a person edits it. */
+export interface CondOp {
+  kind: "cond";
+  row: number;
+  col: number;
+  rows: number;
+  cols: number;
+  rule:
+    | { type: "dataBar"; color: string; min: number; max: number }
+    | { type: "equals"; text: string; fill: string; ink: string };
 }
 
 export interface ButtonOp {
@@ -103,7 +176,28 @@ export interface ButtonOp {
   cols: number;
   label: string;
   action: unknown;
+  /** The Form the button sits in: its fields go with the action. */
+  form?: string;
+  /** A click that changes the sheet itself (a tab, a radio item, a chip) rather than running an action. */
+  effect?: ClickEffect;
 }
+
+/**
+ * What a click on a cell does besides actions. `ui` switches local view state such as the open tab;
+ * `field` writes a value into a bound `$variable` or a form field, as a radio item or a chip does.
+ */
+export type ClickEffect =
+  | { kind: "ui"; key: string; value: string }
+  | {
+      kind: "field";
+      target: string | null;
+      field: string;
+      form?: string;
+      componentType?: string;
+      value: unknown;
+      /** Add or remove `value` in a list, for chips and option cards that allow several. */
+      toggle?: boolean;
+    };
 
 export interface BindingOp {
   kind: "binding";
@@ -111,11 +205,18 @@ export interface BindingOp {
   statementId: string;
   row: number;
   col: number;
-  target: string;
+  /** The bound `$variable`, or null for a plain form field stored under its name. */
+  target: string | null;
   field: string;
   form?: string;
-  control: "input" | "select";
+  control: "input" | "select" | "checkbox" | "number" | "date" | "table";
+  /** The componentType a form field records, as the upstream components do. */
+  componentType?: string;
   options?: { value: string; label: string }[];
+  /** A value held as a record or a list: the key or index this cell edits. */
+  key?: string | number;
+  /** For a table: where its body starts and the column keys, so an edit lands in the right row. */
+  table?: { row: number; col: number; keys: string[]; ids: string[] };
 }
 
 /** Width of each grid column in points, sized to what the sheet holds there. */
@@ -141,7 +242,11 @@ export type Op =
   | ButtonOp
   | BindingOp
   | ColumnsOp
-  | GridlinesOp;
+  | GridlinesOp
+  | LinkOp
+  | NoteOp
+  | CheckboxOp
+  | CondOp;
 
 export interface Anchor {
   row: number;
@@ -186,11 +291,19 @@ export function opKey(op: Op): string {
     case "button":
       return `button:${op.statementId}`;
     case "binding":
-      return `binding:${op.statementId}`;
+      return `binding:${op.statementId}:${op.row}:${op.col}`;
     case "columns":
       return "columns";
     case "gridlines":
       return "gridlines";
+    case "link":
+      return `link:${op.row}:${op.col}`;
+    case "note":
+      return `note:${op.row}:${op.col}`;
+    case "checkbox":
+      return `checkbox:${op.row}:${op.col}`;
+    case "cond":
+      return `cond:${op.row}:${op.col}:${op.rows}:${op.cols}:${op.rule.type}:${op.rule.type === "equals" ? op.rule.text : ""}`;
   }
 }
 
@@ -200,7 +313,7 @@ export function diffOps(prev: Op[], next: Op[]): OpDiff {
   const removed: Op[] = [];
   const added: Op[] = [];
   const updated: Op[] = [];
-  const retyped: Record<string, ChartOp["chartType"]> = {};
+  const retyped: Record<string, ChartType> = {};
   for (const [key, op] of before) {
     const nextOp = after.get(key);
     if (!nextOp) removed.push(op);

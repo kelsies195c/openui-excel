@@ -23,7 +23,22 @@ export interface CellSnapshot {
   /** Font family, when one was set. */
   font?: string | null;
   wrap?: boolean;
+  strike?: boolean;
+  /** Range.hyperlink address. */
+  link?: string | null;
+  /** A note on the cell. */
+  note?: string | null;
+  /** Range.control type, such as "Checkbox". */
+  control?: string | null;
+  /** A data-validation rule other than a list, as JSON. */
+  rule?: string | null;
+  /** Conditional formats that cover the cell. */
+  cond?: CondRule[];
 }
+
+export type CondRule =
+  | { type: "dataBar"; color: string; min: number; max: number }
+  | { type: "equals"; text: string; fill: string; ink: string };
 
 export interface ChartSnapshot {
   id: string;
@@ -41,6 +56,11 @@ export interface ChartSnapshot {
   legend?: boolean;
   /** Value axis minimum, when the renderer set one. */
   minimum?: number;
+  /** Axis titles. */
+  xTitle?: string;
+  yTitle?: string;
+  /** Series drawn as curves. */
+  smooth?: boolean;
 }
 
 export interface SheetSnapshot {
