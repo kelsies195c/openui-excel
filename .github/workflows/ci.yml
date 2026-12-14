@@ -1,0 +1,36 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      # L1 through lang-core and through the sheet, L2 through the sheet; fails on any miss.
+      - run: npm run conformance
+      # Every demo and recorded answer, streamed every 5 characters: the patched sheet must equal a fresh draw.
+      - run: npm run streaming -- 5
+      - run: npm run build
+
+  xlsx:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libreoffice-calc
+      # LibreOffice calculates every saved formula; each result must equal lang-core's value.
+      - run: npm run xlsx-check
