@@ -8,7 +8,8 @@ const entry = resolve(process.argv[2] ?? "");
 const args = process.argv.slice(3);
 const dir = resolve(".cache");
 mkdirSync(dir, { recursive: true });
-const outfile = join(dir, "run.mjs");
+// One bundle per run, so two scripts started at once do not run each other's code.
+const outfile = join(dir, `run-${process.pid}.mjs`);
 const esbuild = resolve("node_modules/esbuild/bin/esbuild");
 const root = resolve(".");
 
@@ -28,5 +29,5 @@ const built = spawnSync(
 if (built.status !== 0) process.exit(built.status ?? 1);
 
 const ran = spawnSync(process.execPath, [outfile, ...args], { stdio: "inherit" });
-rmSync(dir, { recursive: true, force: true });
+rmSync(outfile, { force: true });
 process.exit(ran.status ?? 1);
