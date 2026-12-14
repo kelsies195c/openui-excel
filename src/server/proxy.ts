@@ -10,6 +10,61 @@ export const RATE_WINDOW_MS = 60 * 60 * 1000;
 
 const ROLES = new Set(["system", "user", "assistant"]);
 
+/**
+ * Limits for the public demo. The live model is off unless OPENUI_LIVE is "1" or "true"; when it is
+ * on, each IP gets `perHour` requests an hour, everyone together gets `perDay` a UTC day, and a
+ * request body may be at most `maxBytes`.
+ */
+export interface LiveLimits {
+  live: boolean;
+  perHour: number;
+  perDay: number;
+  maxBytes: number;
+}
+
+export const LIVE_DEFAULTS = { perHour: 20, perDay: 300, maxBytes: 150_000 };
+
+export function liveLimits(env: { OPENUI_LIVE?: string; OPENUI_PER_HOUR?: string; OPENUI_PER_DAY?: string; OPENUI_MAX_BYTES?: string }): LiveLimits {
+  const count = (raw: string | undefined, fallback: number) => {
+    const value = Number(raw);
+    return Number.isInteger(value) && value > 0 ? value : fallback;
+  };
+  return {
+    live: /^(1|true)$/i.test(env.OPENUI_LIVE?.trim() ?? ""),
+    perHour: count(env.OPENUI_PER_HOUR, LIVE_DEFAULTS.perHour),
+    perDay: count(env.OPENUI_PER_DAY, LIVE_DEFAULTS.perDay),
+    maxBytes: count(env.OPENUI_MAX_BYTES, LIVE_DEFAULTS.maxBytes),
+  };
+}
+
+/** Requests across all IPs in one UTC day. Kept in memory, so it counts one isolate or process. */
+export class DailyCap {
+  private day = "";
+  private used = 0;
+
+  constructor(
+    private limit: number,
+    private now: () => number = () => Date.now(),
+  ) {}
+
+  /** Takes one request if any are left today. */
+  take(): boolean {
+    const today = new Date(this.now()).toISOString().slice(0, 10);
+    if (today !== this.day) {
+      this.day = today;
+      this.used = 0;
+    }
+    if (this.used >= this.limit) return false;
+    this.used += 1;
+    return true;
+  }
+
+  remaining(): number {
+    const today = new Date(this.now()).toISOString().slice(0, 10);
+    return today === this.day ? Math.max(0, this.limit - this.used) : this.limit;
+  }
+}
+
 export interface ChatEnv {
   apiBase?: string;
   apiKey?: string;
@@ -37,6 +92,12 @@ export class RateLimit {
     private windowMs = RATE_WINDOW_MS,
     private now: () => number = () => Date.now(),
   ) {}
+
+  /** Requests this IP has left in the window. */
+  remaining(ip: string): number {
+    const at = this.now();
+    return Math.max(0, this.limit - (this.hits.get(ip) ?? []).filter((time) => at - time < this.windowMs).length);
+  }
 
   allow(ip: string): boolean {
     const at = this.now();

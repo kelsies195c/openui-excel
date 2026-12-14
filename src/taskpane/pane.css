@@ -411,3 +411,15 @@ footer {
 #tab-create {
   flex: 1;
 }
+
+.components {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+.components select {
+  flex: 1;
+  font: inherit;
+  padding: 3px 4px;
+}

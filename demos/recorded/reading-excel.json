@@ -1,0 +1,7 @@
+{
+  "request": "A reading tracker for one book with buttons to add 10 pages, add 50 pages and start over, plus pages read, pages left and progress.",
+  "components": "excel",
+  "model": "qwen3-next-80b-instruct",
+  "recordedAt": "2026-12-14T00:34:11.042Z",
+  "answer": "root = Sheet(\"Reading Tracker\", [bookInfo, metrics, actions])\n$book = \"Project Hail Mary\"\n$pagesRead = 120\n$totalPages = 384\nbookInfo = Text(\"Current Book: \" + $book, \"heading\")\nmetrics = Stack([read, left, progress], \"row\")\nread = Metric(\"Pages read\", $pagesRead)\nleft = Metric(\"Pages left\", $totalPages - $pagesRead)\nprogress = Metric(\"Progress %\", @Round(($pagesRead / $totalPages) * 100, 1))\nactions = Stack([add10, add50, reset], \"row\")\nadd10 = Button(\"Add 10 pages\", @Set($pagesRead, $pagesRead + 10))\nadd50 = Button(\"Add 50 pages\", @Set($pagesRead, $pagesRead + 50))\nreset = Button(\"Start over\", @Reset($pagesRead), \"secondary\")"
+}

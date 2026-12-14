@@ -1,0 +1,7 @@
+{
+  "request": "Loan calculator: inputs for loan amount, annual interest rate and years. Show the monthly payment, total interest and total paid, and a chart of the balance by year.",
+  "components": "excel",
+  "model": "qwen3-next-80b-instruct",
+  "recordedAt": "2026-12-14T00:33:54.098Z",
+  "answer": "root = Sheet(\"Loan calculator\", [inputs, kpis, chart])\n$amount = 250000\n$rate = 6.5\n$years = 30\ninputs = Stack([amountIn, rateIn, yearsIn], \"row\")\namountIn = Input(\"Loan amount\", \"250000\", $amount)\nrateIn = Input(\"Annual rate %\", \"6.5\", $rate)\nyearsIn = Input(\"Years\", \"30\", $years)\nkpis = Stack([monthly, interest, total], \"row\")\nmonthly = Metric(\"Monthly payment\", @Pmt($rate / 100 / 12, $years * 12, $amount))\ntotal = Metric(\"Total paid\", @Pmt($rate / 100 / 12, $years * 12, $amount) * $years * 12)\ninterest = Metric(\"Total interest\", @Pmt($rate / 100 / 12, $years * 12, $amount) * $years * 12 - $amount)\nbalance = @Each([0, 5, 10, 15, 20, 25, 30], \"y\", $amount * (@Pow(1 + $rate / 1200, $years * 12) - @Pow(1 + $rate / 1200, y * 12)) / (@Pow(1 + $rate / 1200, $years * 12) - 1))\nchart = Chart(\"area\", \"Balance by year\", [\"0\", \"5\", \"10\", \"15\", \"20\", \"25\", \"30\"], [{ name: \"Balance\", values: balance }])"
+}

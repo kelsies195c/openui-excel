@@ -1,0 +1,7 @@
+{
+  "request": "A reading tracker for one book with buttons to add 10 pages, add 50 pages and start over, plus pages read, pages left and progress.",
+  "components": "openui",
+  "model": "qwen3-next-80b-instruct",
+  "recordedAt": "2026-12-14T00:34:12.940Z",
+  "answer": "root = Stack([title, progressCard, buttons], \"column\", \"l\")\n\ntitle = TextContent(\"Reading Tracker\", \"large-heavy\")\n\npagesRead = 0\ntotalPages = 300\npagesLeft = totalPages - pagesRead\nprogressPercent = (pagesRead / totalPages) * 100\n\nprogressCard = Card([progressHeader, progressMeter, progressText], \"card\", \"column\", \"s\")\n\nprogressHeader = InlineHeader(\"Current Progress\", \"Track your reading journey\")\n\nprogressMeter = SingleStackedBarChart([\"Progress\"], [Series(\"Progress\", [progressPercent])])\n\nprogressText = TextContent(\"\" + pagesRead + \" / \" + totalPages + \" pages read (\" + progressPercent.toFixed(0) + \"%)\", \"default\")\n\nadd10Btn = Button(\"Add 10 Pages\", Action([@Set(pagesRead, pagesRead + 10)]), \"secondary\")\n\nadd50Btn = Button(\"Add 50 Pages\", Action([@Set(pagesRead, pagesRead + 50)]), \"secondary\")\n\nresetBtn = Button(\"Start Over\", Action([@Set(pagesRead, 0)]), \"tertiary\", \"destructive\")\n\nbuttons = Buttons([add10Btn, add50Btn, resetBtn], \"row\")"
+}

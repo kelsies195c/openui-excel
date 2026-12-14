@@ -5,6 +5,9 @@ import budgetEdit from "../../demos/budget-edit.oui?raw";
 import orders from "../../demos/orders.oui?raw";
 import tour from "../../demos/tour.oui?raw";
 import links from "../../demos/links.oui?raw";
+import openuiTour from "../../demos/openui-tour.oui?raw";
+import { openuiSystemPrompt } from "../library/openui";
+import { excelRenderer, openuiRenderer, type RendererLibrary } from "../library/renderers";
 import stamp from "../generated/conformance.json";
 import { conformanceLabel } from "./conformance";
 import freshPrompt from "../library/system-prompt.txt?raw";
@@ -25,12 +28,60 @@ import {
   openExternal,
   programText,
   splitReply,
+  quota,
   streamChat,
   type ChatMessage,
 } from "./stream";
 import "./pane.css";
+import { EXAMPLES } from "./examples";
+import loanExcel from "../../demos/recorded/loan-excel.json";
+import loanOpenui from "../../demos/recorded/loan-openui.json";
+import inventoryExcel from "../../demos/recorded/inventory-excel.json";
+import inventoryOpenui from "../../demos/recorded/inventory-openui.json";
+import readingExcel from "../../demos/recorded/reading-excel.json";
+import readingOpenui from "../../demos/recorded/reading-openui.json";
 
-const DEMOS: Record<string, string> = { saas, sales, budget, orders, tour, links };
+const DEMOS: Record<string, string> = { saas, sales, budget, orders, tour, links, openui: openuiTour };
+
+/** Model answers to the example prompts, recorded by scripts/record-answers.ts, keyed `<example>-<components>`. */
+const RECORDED: Record<string, { request: string; model: string; answer: string }> = {
+  "loan-excel": loanExcel,
+  "loan-openui": loanOpenui,
+  "inventory-excel": inventoryExcel,
+  "inventory-openui": inventoryOpenui,
+  "reading-excel": readingExcel,
+  "reading-openui": readingOpenui,
+};
+for (const [id, record] of Object.entries(RECORDED)) {
+  // Replayed one line at a time, as the live path releases statements.
+  DEMOS[`recorded:${id}`] = JSON.stringify(programText(record.answer, true).split(/(?<=\n)/));
+}
+
+/** The recorded answer for what is in the prompt box, if it is an example prompt. */
+function recordedFor(request: string, components: Components): string | null {
+  const example = EXAMPLES.find((item) => item.text === request.trim());
+  const id = example && `${example.id}-${components}`;
+  return id && RECORDED[id] ? `recorded:${id}` : null;
+}
+
+/** What the demo server said is left, after a call through it. */
+function quotaLine(): string {
+  if (quota.live !== "on") return "";
+  const parts = [quota.hour != null ? `${quota.hour} left this hour` : "", quota.day != null ? `${quota.day} left today` : ""].filter(Boolean);
+  return parts.length ? `Live model: ${parts.join(", ")}.` : "";
+}
+
+/** Which components the model writes with: the add-in's 14, or the OpenUI default library's 82 with upstream's prompt. */
+type Components = "excel" | "openui";
+
+/** A program written with the default library has `root = Stack(...)`; the add-in's own has `root = Sheet(...)`. */
+function componentsOf(program: string): Components {
+  return /^\s*root\s*=\s*Stack\(/m.test(program) ? "openui" : "excel";
+}
+
+function rendererFor(components: Components): RendererLibrary {
+  return components === "openui" ? openuiRenderer : excelRenderer;
+}
 const STORAGE = "openui-excel.settings";
 
 interface Settings {
@@ -39,6 +90,8 @@ interface Settings {
   baseUrl: string;
   model: string;
   apiKey: string;
+  /** The component set new sheets are written with. */
+  components?: Components;
 }
 
 type Mode = "new" | "edit";
@@ -50,12 +103,7 @@ interface ActiveSheet {
   owned: OwnedSheet | null;
 }
 
-const EXAMPLES: [string, string][] = [
-  ["Loan calculator", "Loan calculator: inputs for loan amount, annual interest rate and years. Show the monthly payment, total interest and total paid, and a chart of the balance by year."],
-  ["Coffee shop inventory", "Inventory for a small coffee shop: 8 items with on-hand quantity, reorder level and unit cost. Flag items below their reorder level, show the stock value, and chart on hand vs reorder level."],
-  ["Reading tracker", "A reading tracker for one book with buttons to add 10 pages, add 50 pages and start over, plus pages read, pages left and progress."],
-  ["Dashboard of my selection", "Make a dashboard of my selection: totals, a breakdown by category with a chart, and a filter."],
-];
+
 
 /** Workbook events the pane follows. */
 export interface PaneEvents {
@@ -149,7 +197,7 @@ function boot(): void {
   const box = el("textarea", { id: "prompt", placeholder: "A loan calculator with amount, rate and years." });
   const ask = el("label", { textContent: "What should the sheet show?" }, box);
   const chips = el("div", { className: "chips" });
-  for (const [label, text] of EXAMPLES) {
+  for (const { label, text } of EXAMPLES) {
     const chip = el("button", { type: "button", className: "chip", textContent: label });
     chip.addEventListener("click", () => {
       box.value = text;
@@ -158,6 +206,14 @@ function boot(): void {
     });
     chips.append(chip);
   }
+  const pick = el("select", { id: "components" });
+  pick.append(
+    el("option", { value: "excel", textContent: "Sheet components (14)" }),
+    el("option", { value: "openui", textContent: "OpenUI default library (82)" }),
+  );
+  pick.value = settings.components ?? "excel";
+  pick.addEventListener("change", () => saveSettings({ ...loadSettings(), components: pick.value as Components }));
+  const components = el("label", { className: "components", textContent: "Components " }, pick);
   const draw = el("button", { type: "button", className: "draw", textContent: "Draw on the sheet" });
   draw.addEventListener("click", () => void askModel(box.value));
 
@@ -169,6 +225,7 @@ function boot(): void {
     ["orders", "Your data"],
     ["tour", "Spec tour"],
     ["links", "Links & ask"],
+    ["openui", "OpenUI library"],
   ] as const) {
     const button = el("button", { type: "button", textContent: label });
     button.dataset.demo = id;
@@ -190,7 +247,7 @@ function boot(): void {
   fields.append(custom, baseUrl.label, model.label, apiKey.label);
   const details = el("details", {}, el("summary", { textContent: "Custom endpoint" }), fields);
   const persist = () => {
-    saveSettings({ custom: useOwn.checked, baseUrl: baseUrl.input.value, model: model.input.value, apiKey: apiKey.input.value });
+    saveSettings({ ...loadSettings(), custom: useOwn.checked, baseUrl: baseUrl.input.value, model: model.input.value, apiKey: apiKey.input.value });
   };
   for (const input of [useOwn, baseUrl.input, model.input, apiKey.input]) input.addEventListener("change", persist);
 
@@ -200,6 +257,7 @@ function boot(): void {
     target,
     ask,
     chips,
+    components,
     draw,
     el("p", { className: "caption", textContent: "Demos (no model needed)" }),
     demos,
@@ -244,6 +302,7 @@ function loadSettings(): Settings {
       baseUrl: parsed.baseUrl || fallback.baseUrl,
       model: parsed.model || fallback.model,
       apiKey: parsed.apiKey || "",
+      components: parsed.components === "openui" ? "openui" : "excel",
     };
   } catch {
     return fallback;
@@ -342,11 +401,12 @@ function excelHost(): ExcelHost | null {
 }
 
 /** The session for an owned sheet. An older session for that sheet is disposed first. */
-function openSession(host: ExcelHost, id: string): Session {
+function openSession(host: ExcelHost, id: string, components: Components = "excel"): Session {
   const old = sessions.get(id);
   if (old) void old.dispose();
   const live = createSession(host, {
     sheetId: id,
+    library: rendererFor(components),
     intervalMs: 250,
     onFrame(info) {
       frames.push(info);
@@ -413,7 +473,7 @@ async function reconnect(): Promise<void> {
   setBusy(true);
   try {
     setStatus(`Reconnecting “${sheet.name}” so its buttons and inputs work again.`, "busy");
-    const live = openSession(host, sheet.id);
+    const live = openSession(host, sheet.id, componentsOf(sheet.owned!.program));
     await live.attach(sheet.owned!.program);
     await live.idle();
     writeStream(live.program());
@@ -494,7 +554,7 @@ async function play(name: string): Promise<void> {
     }
     setStatus("Making a new sheet.", "busy");
     const sheet = await createOwnedSheet(host);
-    const live = openSession(host, sheet.id);
+    const live = openSession(host, sheet.id, componentsOf(chunks.join("")));
     setStatus(`Streaming onto “${sheet.name}”.`, "busy");
     await live.begin();
     await streamChunks(live, chunks);
@@ -502,6 +562,8 @@ async function play(name: string): Promise<void> {
       orders: "Edit a revenue cell on the Data sheet and the dashboard follows.",
       links: "Click a button cell. “What should I do next?” asks the model.",
       tour: "One statement is broken on purpose; the rest still renders.",
+      openui: "All 82 default components as Excel objects. Tick a checkbox, pick a tab, open the dialog.",
+      ...Object.fromEntries(Object.entries(RECORDED).map(([id, record]) => [`recorded:${id}`, `Recorded answer from ${record.model}, replayed exactly as it was returned.`])),
     };
     await finish(host, live, started, name, hints[name] ?? "Edit an input or pick from a dropdown.");
   } catch (error) {
@@ -563,6 +625,7 @@ async function dataBriefs(host: ExcelHost, program: string): Promise<string[]> {
 }
 
 function systemFor(program: string): string {
+  if (componentsOf(program) === "openui") return openuiSystemPrompt();
   return /"read_range"/.test(program) ? dataPrompt : freshPrompt;
 }
 
@@ -595,15 +658,30 @@ async function askModel(text: string): Promise<void> {
   } catch (error) {
     window.openuiRun = { demo: "model", ms: Date.now() - started, frames, error: describeError(error) };
     showError(error, "The sheet could not be drawn.");
+    const recorded = !settings.custom && error instanceof ModelError && (error.status === 503 || error.status === 429) ? recordedFor(request, settings.components ?? "excel") : null;
+    if (recorded) offerRecorded(recorded);
+    return;
   } finally {
     setBusy(false);
   }
+  const left = quotaLine();
+  if (left) document.getElementById("status")?.append(" ", left);
+}
+
+/** A button in the status line that replays the recorded answer to the prompt that could not be sent. */
+function offerRecorded(name: string): void {
+  const button = el("button", { type: "button", className: "recorded", textContent: "Play the recorded answer" });
+  button.dataset.demo = name;
+  button.addEventListener("click", () => void play(name));
+  document.getElementById("status")?.append(" ", button);
 }
 
 /** A new sheet. It is made only once the model has sent the first piece of a program. */
 async function drawNew(host: ExcelHost, settings: Settings, request: string, note: string, started: number): Promise<void> {
+  // The default library has no data tools, so a selection brief always uses the add-in's components.
+  const components: Components = note ? "excel" : (settings.components ?? "excel");
   const messages: ChatMessage[] = [
-    { role: "system", content: note ? dataPrompt : freshPrompt },
+    { role: "system", content: note ? dataPrompt : components === "openui" ? openuiSystemPrompt() : freshPrompt },
     { role: "user", content: note ? `${request}\n\n${note}` : request },
   ];
   showTab("program");
@@ -613,7 +691,7 @@ async function drawNew(host: ExcelHost, settings: Settings, request: string, not
   const ready = async (): Promise<Session> => {
     if (live) return live;
     const sheet = await createOwnedSheet(host);
-    const session = openSession(host, sheet.id);
+    const session = openSession(host, sheet.id, components);
     live = session;
     setStatus(`Streaming onto “${sheet.name}”.`, "busy");
     await session.begin();
@@ -636,7 +714,7 @@ async function editSheet(host: ExcelHost, settings: Settings, request: string, s
   if (!live || !live.program().trim()) {
     const saved = sheet.owned?.program ?? "";
     if (!saved.trim()) throw new Error(`“${sheet.name}” has no saved program. Switch to New sheet.`);
-    live = openSession(host, sheet.id);
+    live = openSession(host, sheet.id, componentsOf(saved));
     setStatus(`Reconnecting “${sheet.name}”.`, "busy");
     await live.attach(saved);
   }

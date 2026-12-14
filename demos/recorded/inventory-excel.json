@@ -1,0 +1,7 @@
+{
+  "request": "Inventory for a small coffee shop: 8 items with on-hand quantity, reorder level and unit cost. Flag items below their reorder level, show the stock value, and chart on hand vs reorder level.",
+  "components": "excel",
+  "model": "qwen3-next-80b-instruct",
+  "recordedAt": "2026-12-14T00:34:06.219Z",
+  "answer": "root = Sheet(\"Coffee Shop Inventory\", [kpis, table, chart])\n\n$items = [\"Espresso Beans\", \"Whole Milk\", \"Oat Milk\", \"Paper Cups\", \"Sugar Packets\", \"Creamer\", \"Coffee Filters\", \"Chocolate Syrup\"]\n$onHand = [18, 24, 6, 450, 320, 120, 85, 30]\n$reorder = [10, 20, 10, 200, 250, 100, 50, 20]\n$unitCost = [14.5, 1.1, 2.4, 0.09, 0.05, 0.8, 0.15, 3.2]\n\nkpis = Stack([value, low], \"row\")\nvalue = Metric(\"Stock Value\", @Round(@Sum(@Each([0, 1, 2, 3, 4, 5, 6, 7], \"i\", $onHand[i] * $unitCost[i])), 2))\nlow = Metric(\"Items to Reorder\", @Sum(@Each([0, 1, 2, 3, 4, 5, 6, 7], \"i\", $onHand[i] < $reorder[i] ? 1 : 0)))\n\ntable = Table([\n  Col(\"Item\", $items),\n  Col(\"On Hand\", $onHand),\n  Col(\"Reorder Level\", $reorder),\n  Col(\"Unit Cost ($)\", $unitCost),\n  Col(\"Needs Reorder\", @Each([0, 1, 2, 3, 4, 5, 6, 7], \"i\", $onHand[i] < $reorder[i] ? \"Yes\" : \"No\"))\n])\n\nchart = Chart(\"column\", \"On Hand vs Reorder Level\", $items, [\n  { name: \"On Hand\", values: $onHand },\n  { name: \"Reorder Level\", values: $reorder }\n])"
+}

@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "conformance": "node scripts/run.mjs scripts/conformance.ts",
+    "record-answers": "node scripts/run.mjs scripts/record-answers.ts",
     "preview": "node scripts/run.mjs scripts/preview.ts",
     "prompt": "node scripts/run.mjs scripts/generate-prompt.ts"
   },

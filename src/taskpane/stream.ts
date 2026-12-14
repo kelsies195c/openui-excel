@@ -44,6 +44,19 @@ export function splitReply(raw: string): { text: string; patch: string } {
   return { text, patch: fence[1].trim() };
 }
 
+/** What the demo server said is left of its live model budget, from the last call. Null when it did not say. */
+export const quota: { live: string | null; hour: number | null; day: number | null } = { live: null, hour: null, day: null };
+
+function readQuota(headers: Headers | undefined): void {
+  const number = (name: string) => {
+    const raw = headers?.get?.(name);
+    return raw == null || raw === "" ? null : Number(raw);
+  };
+  quota.live = headers?.get?.("X-OpenUI-Live") ?? null;
+  quota.hour = number("X-OpenUI-Hour-Left");
+  quota.day = number("X-OpenUI-Day-Left");
+}
+
 /** A failed model call, with the HTTP status and how long to wait when the server said. */
 export class ModelError extends Error {
   constructor(
@@ -69,6 +82,18 @@ function minutes(seconds: number): string {
 /** What to tell a person about a failed model call, including when to try again. */
 export function friendlyError(error: unknown): Friendly {
   if (error instanceof ModelError) {
+    if (error.status === 503 && quota.live === "off") {
+      return {
+        title: "The live model is off on this demo.",
+        detail: "Play a recorded answer instead: the model's own reply to this prompt, saved earlier and streamed as it arrived. Or use your own model under Custom endpoint.",
+      };
+    }
+    if (error.status === 429 && quota.day === 0) {
+      return {
+        title: "Today's model budget for this demo is used up.",
+        detail: "Play a recorded answer instead, use your own model under Custom endpoint, or try again tomorrow (UTC).",
+      };
+    }
     if (error.status === 429) {
       const when = error.retryAfter ? minutes(error.retryAfter) : "in a minute";
       return {
@@ -220,6 +245,7 @@ export async function streamChat(
   } catch {
     throw new ModelError("Could not reach the model.", 0);
   }
+  if (!input.apiKey) readQuota(response.headers);
   if (!response.ok || !response.body) {
     const wait = Number(response.headers?.get?.("Retry-After"));
     throw new ModelError(
