@@ -464,7 +464,8 @@ function styleAxes(op: ChartOp, chart: Chart): void {
   // Keep the category labels at the bottom when a series goes below zero.
   chart.axes.categoryAxis.tickLabelPosition = "Low";
   const values = op.series.flatMap((series) => series.values).filter((value) => !Number.isNaN(value));
-  if (values.length && values.every((value) => value >= 0)) chart.axes.valueAxis.minimum = 0;
+  // An empty chart (its numbers still streaming) starts at zero too, so it reads the same once they arrive.
+  if (values.every((value) => value >= 0)) chart.axes.valueAxis.minimum = 0;
   if (op.xTitle) chart.axes.categoryAxis.title.text = op.xTitle;
   if (op.yTitle) chart.axes.valueAxis.title.text = op.yTitle;
 }
@@ -640,9 +641,11 @@ export async function applyFrame(
     // clear the range and add them all again in frame order, as a fresh draw would.
     const sameRange = (a: CondOp, b: CondOp) => a.row === b.row && a.col === b.col && a.rows === b.rows && a.cols === b.cols;
     const conds = frame.ops.filter((op): op is CondOp => op.kind === "cond");
+    // An updated rule (a data bar whose bounds moved) replaces the old one, which must go first.
+    const updatedRules = new Set(diff.updated.filter((op) => op.kind === "cond"));
     for (const op of [...ruled]) {
       const siblings = conds.filter((other) => other !== op && sameRange(other, op));
-      if (!siblings.length || siblings.every((other) => ruled.has(other))) continue;
+      if (!updatedRules.has(op) && (!siblings.length || siblings.every((other) => ruled.has(other)))) continue;
       if (features.conditional) rangeOf(sheet, op.row, op.col, op.rows, op.cols).conditionalFormats.clearAll();
       for (const other of siblings) ruled.add(other);
     }
