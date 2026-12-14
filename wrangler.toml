@@ -1,0 +1,9 @@
+# Cloudflare Pages config for `wrangler pages deploy`. Secrets (OPENUI_LLM_*, OPENUI_LIVE, OPENUI_PER_*) are set as Pages secrets, not here.
+name = "openui-excel"
+pages_build_output_dir = "dist"
+compatibility_date = "2024-11-01"
+
+# Global daily cap for the live model (see worker/index.ts).
+[[kv_namespaces]]
+binding = "OPENUI_QUOTA"
+id = "ccb5facddefa4f39bb6c53aa285ca9ad"
