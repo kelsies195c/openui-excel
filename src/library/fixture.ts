@@ -1,13 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import {
-  createLibrary,
-  defineComponent,
-  markReactive,
-  type Library,
-  type LibraryJSONSchema,
-} from "@openuidev/lang-core";
-import * as z from "zod/v4";
+import type { Library, LibraryJSONSchema } from "@openuidev/lang-core";
+import { libraryFromSpec, type SpecJSON } from "./from-spec";
 
 type Dict = Record<string, unknown>;
 type Call = { description?: string; params: { properties?: Dict } };
@@ -46,23 +40,5 @@ export function loadFixtureSpec(): FixtureSpec {
  * conformance runner: prop order from library.json, reactive marks from `$binding`.
  */
 export function createFixtureLibrary(spec: FixtureSpec): Library {
-  const schema = spec.schema;
-  const library = createLibrary({
-    components: Object.entries(spec.components).map(([name, { signature, description }]) => {
-      const bindable = new Set([...signature.matchAll(/(\w+)\??: \$binding</g)].map((m) => m[1]));
-      const props = Object.keys(schema.$defs[name]?.properties ?? {}).map((key) => {
-        const field = z.any();
-        if (bindable.has(key)) markReactive(field);
-        return [key, field];
-      });
-      return defineComponent({
-        name,
-        description,
-        props: z.object(Object.fromEntries(props)),
-        component: null,
-      });
-    }),
-    root: spec.root,
-  });
-  return { ...library, toJSONSchema: () => schema };
+  return libraryFromSpec(spec as unknown as SpecJSON, "fixtures");
 }
