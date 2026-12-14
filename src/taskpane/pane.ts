@@ -440,6 +440,9 @@ async function dropSession(id: string): Promise<void> {
 async function refreshActive(): Promise<void> {
   const host = excelHost();
   if (!host) return;
+  // Only sessions that existed before the registry read can be stale: one opened meanwhile
+  // belongs to a sheet that read may not have seen yet.
+  const known = [...sessions.keys()];
   try {
     const sheet = await host.run(async (context) => {
       const current = context.workbook.worksheets.getActiveWorksheet();
@@ -454,7 +457,7 @@ async function refreshActive(): Promise<void> {
     active = { id: sheet.id, name: sheet.name, owned };
     // A range on one of the person's sheets or on the sample orders: the next new-sheet prompt reads it.
     selected = (!owned || owned.kind === "data") && sheet.cells > 1 ? sheet.address : null;
-    for (const id of [...sessions.keys()]) {
+    for (const id of known) {
       // A session whose sheet is gone has nothing to listen to.
       if (!registry.some((entry) => entry.id === id)) await dropSession(id);
     }
