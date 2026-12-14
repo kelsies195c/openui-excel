@@ -7,8 +7,13 @@ The hosted copy is `https://openui-excel.pages.dev` (see `DEPLOY.md`), with the 
 | Command | Result |
 | --- | --- |
 | `npm run typecheck` | passes |
-| `npm test` | 10 files, 89 tests, all passing, no network |
-| `npm run conformance` | upstream fixtures 59/59, renderer 55/55 (what these mean is in the README) |
+| `npm test` | 188 tests, all passing, no network (89 before round 2) |
+| `npm run conformance` | lang-core 59/59, renderer layout 55/55, L1 through the sheet 58/58, L2 through the sheet 12/12 |
+| `npm run streaming` (every character) | 24,289 / 24,289 prefixes equal a fresh draw (ops and sheet), 12 programs; placeholders 92/165 final height, 55/165 final position; 12 frames moved a drawn block |
+| `npm run xlsx-check` | 18 / 18 formula results equal lang-core after LibreOffice 24.2 recalculation, 12 workbooks; 2 `IMAGE()` cells not compared |
+| `npm run build` | passes |
+
+Round 2 (branch `renderer-v2`, 2026-12-14): the 82 OpenUI default components drawn as Excel objects, conformance through the sheet, the streaming proof, Download .xlsx, the live model off by default with caps, CI. Decisions and what was not verified in real Excel: NOTES.md, "Round 2". Playground screenshots of this round, taken headless from the built `dist/`: `preview/playground/openui-library.png` (the default-library demo), `r2-openui-inputs.png` (checkboxes, radios, buttons), `r2-live-off.png` (live model off, recorded answer offered), `r2-recorded-loan.png` (a recorded default-library answer with the model's own errors shown).
 
 ## Browser playground (checked in headless Chromium)
 

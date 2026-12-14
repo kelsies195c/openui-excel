@@ -1,0 +1,133 @@
+{
+  "step": 1,
+  "programs": 12,
+  "prefixes": 24289,
+  "equalOps": 24289,
+  "equalSheets": 24289,
+  "placeholders": 165,
+  "placeholdersSized": 92,
+  "placeholdersInPlace": 55,
+  "shiftFrames": 12,
+  "byProgram": {
+    "saas": {
+      "prefixes": 796,
+      "equalOps": 796,
+      "equalSheets": 796,
+      "placeholders": 11,
+      "placeholdersSized": 8,
+      "placeholdersInPlace": 4,
+      "shiftFrames": 0,
+      "differences": []
+    },
+    "sales": {
+      "prefixes": 892,
+      "equalOps": 892,
+      "equalSheets": 892,
+      "placeholders": 5,
+      "placeholdersSized": 4,
+      "placeholdersInPlace": 2,
+      "shiftFrames": 0,
+      "differences": []
+    },
+    "budget": {
+      "prefixes": 770,
+      "equalOps": 770,
+      "equalSheets": 770,
+      "placeholders": 10,
+      "placeholdersSized": 6,
+      "placeholdersInPlace": 4,
+      "shiftFrames": 0,
+      "differences": []
+    },
+    "tour": {
+      "prefixes": 2698,
+      "equalOps": 2698,
+      "equalSheets": 2698,
+      "placeholders": 36,
+      "placeholdersSized": 26,
+      "placeholdersInPlace": 12,
+      "shiftFrames": 0,
+      "differences": []
+    },
+    "links": {
+      "prefixes": 1220,
+      "equalOps": 1220,
+      "equalSheets": 1220,
+      "placeholders": 13,
+      "placeholdersSized": 10,
+      "placeholdersInPlace": 4,
+      "shiftFrames": 0,
+      "differences": []
+    },
+    "openui-tour": {
+      "prefixes": 8573,
+      "equalOps": 8573,
+      "equalSheets": 8573,
+      "placeholders": 34,
+      "placeholdersSized": 13,
+      "placeholdersInPlace": 8,
+      "shiftFrames": 8,
+      "differences": []
+    },
+    "recorded/inventory-excel": {
+      "prefixes": 993,
+      "equalOps": 993,
+      "equalSheets": 993,
+      "placeholders": 5,
+      "placeholdersSized": 2,
+      "placeholdersInPlace": 2,
+      "shiftFrames": 0,
+      "differences": []
+    },
+    "recorded/inventory-openui": {
+      "prefixes": 1524,
+      "equalOps": 1524,
+      "equalSheets": 1524,
+      "placeholders": 5,
+      "placeholdersSized": 3,
+      "placeholdersInPlace": 2,
+      "shiftFrames": 0,
+      "differences": []
+    },
+    "recorded/loan-excel": {
+      "prefixes": 905,
+      "equalOps": 905,
+      "equalSheets": 905,
+      "placeholders": 9,
+      "placeholdersSized": 7,
+      "placeholdersInPlace": 3,
+      "shiftFrames": 2,
+      "differences": []
+    },
+    "recorded/loan-openui": {
+      "prefixes": 4327,
+      "equalOps": 4327,
+      "equalSheets": 4327,
+      "placeholders": 22,
+      "placeholdersSized": 5,
+      "placeholdersInPlace": 9,
+      "shiftFrames": 2,
+      "differences": []
+    },
+    "recorded/reading-excel": {
+      "prefixes": 635,
+      "equalOps": 635,
+      "equalSheets": 635,
+      "placeholders": 9,
+      "placeholdersSized": 5,
+      "placeholdersInPlace": 3,
+      "shiftFrames": 0,
+      "differences": []
+    },
+    "recorded/reading-openui": {
+      "prefixes": 956,
+      "equalOps": 956,
+      "equalSheets": 956,
+      "placeholders": 6,
+      "placeholdersSized": 3,
+      "placeholdersInPlace": 2,
+      "shiftFrames": 0,
+      "differences": []
+    }
+  }
+}
